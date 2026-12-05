@@ -2,10 +2,13 @@ package com.nour.launcher
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -34,6 +37,7 @@ import com.nour.launcher.core.system.LauncherNotificationListener
 import com.nour.launcher.core.system.NetworkSpeedStatusService
 import com.nour.launcher.core.system.PermissionChecklistItem
 import com.nour.launcher.core.ui.NourLauncherTheme
+import com.nour.launcher.core.ui.clearIconBitmapCache
 import com.nour.launcher.feature.home.LauncherRootScreen
 import com.nour.launcher.feature.onboarding.PermissionsWizardScreen
 import com.nour.launcher.feature.settings.SettingsScreen
@@ -464,31 +468,23 @@ class LauncherActivity : ComponentActivity() {
     }
 
     private fun cleanRamNow() {
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val am = getSystemService(android.app.ActivityManager::class.java)
-            val before = android.app.ActivityManager.MemoryInfo()
-            am?.getMemoryInfo(before)
+        clearIconBitmapCache()
+        ramRefreshTick++
 
-            // Kill all background processes across the device + request GC
-            app.recentAppsProvider.closeAll(recentApps.map { it.packageName })
-            System.gc()
-            delay(280L)
+        // The OEM Memory screen has system privileges to offer Boost.
+        val memoryScreen = ComponentName(
+            "com.hmdglobal.memorycleaner",
+            "com.hmdglobal.memorycleaner.SettingsActivity"
+        )
+        val activity = runCatching { packageManager.getActivityInfo(memoryScreen, 0) }.getOrNull()
+        if (activity != null && activity.exported && activity.enabled &&
+            (activity.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        ) {
+            if (runCatching { startActivity(Intent().setComponent(memoryScreen)) }.isSuccess) return
+        }
 
-            val after = android.app.ActivityManager.MemoryInfo()
-            am?.getMemoryInfo(after)
-            val freedMb = ((after.availMem - before.availMem) / (1024L * 1024L)).coerceAtLeast(0L)
-            val totalGb = after.totalMem / 1_073_741_824.0
-            val usedGb = (after.totalMem - after.availMem) / 1_073_741_824.0
-            val msg = if (freedMb > 0L) {
-                String.format("RAM cleared · Freed %d MB (%.1f/%.0f GB)", freedMb, usedGb, totalGb)
-            } else {
-                String.format("RAM optimized · %.1f/%.0f GB", usedGb, totalGb)
-            }
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                recentApps = emptyList()
-                ramRefreshTick++
-                android.widget.Toast.makeText(this@LauncherActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
-            }
+        if (!LauncherAccessibilityService.openSystemRecents()) {
+            startActivity(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS))
         }
     }
 

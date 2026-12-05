@@ -364,7 +364,7 @@ fun LauncherRootScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .padding(top = 2.dp)
-                            .clickable { onCleanRam() }
+                            .clickable(onClickLabel = "Open memory cleanup", onClick = onCleanRam)
                     )
                 }
             }

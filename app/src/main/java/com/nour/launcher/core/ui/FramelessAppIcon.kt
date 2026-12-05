@@ -135,6 +135,10 @@ private val iconBitmaps = object : LruCache<IconBitmapKey, ImageBitmap>(12 * 102
         value.width * value.height * 4
 }
 
+internal fun clearIconBitmapCache() {
+    iconBitmaps.evictAll()
+}
+
 private fun Drawable.cachedIcon(w: Int, h: Int, style: HomeStylePreset): ImageBitmap {
     val key = IconBitmapKey(
         drawable = this,
