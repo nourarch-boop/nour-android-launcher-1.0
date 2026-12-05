@@ -3,7 +3,7 @@ package com.nour.launcher.feature.search
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -65,7 +65,6 @@ import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.RecentAppCard
 import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.core.ui.LocalNourColorPlate
-import kotlinx.coroutines.delay
 
 /**
  * Full App Drawer launched from the center Dock Drawer Icon:
@@ -108,20 +107,19 @@ fun AppDrawerOverlay(
         onDismiss()
     }
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            delay(16L)
-            runCatching { focusRequester.requestFocus() }
-            keyboard?.show()
-        }
-    }
-
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(90)),
+        enter = EnterTransition.None,
         exit = fadeOut(animationSpec = tween(80)),
         modifier = modifier.fillMaxSize()
     ) {
+        LaunchedEffect(visible) {
+            if (visible) {
+                focusRequester.requestFocus()
+                keyboard?.show()
+            }
+        }
+
         val appsByPkg = remember(apps) { apps.associateBy { it.packageName } }
         val mostRecent = remember(recentApps, appsByPkg) {
             recentApps.mapNotNull { appsByPkg[it.packageName] }.distinctBy { it.key }.take(8)

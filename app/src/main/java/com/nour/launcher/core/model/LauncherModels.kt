@@ -92,7 +92,7 @@ data class LauncherSettingsState(
     // Page Control
     val homePageCount: Int = 1,
     val pageTransition: PageTransitionEffect = PageTransitionEffect.CUBE_3D,
-    val transitionDurationMs: Int = 200,
+    val transitionDurationMs: Int = 150,
     val multiCenterTiltDeg: Float = -15f,
     // Monthly Data Cycle (1-30)
     val monthlyDataCapGb: Float = 30f,

@@ -81,7 +81,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             homePageCount = (p[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, 9),
             pageTransition = p[Keys.PAGE_TRANSITION]?.let { runCatching { PageTransitionEffect.valueOf(it) }.getOrNull() }
                 ?: PageTransitionEffect.CUBE_3D,
-            transitionDurationMs = (p[Keys.TRANSITION_MS] ?: 200).coerceIn(90, 400),
+            transitionDurationMs = (p[Keys.TRANSITION_MS] ?: 150).coerceIn(90, 400),
             multiCenterTiltDeg = p[Keys.MULTI_CENTER_TILT] ?: -15f,
             monthlyDataCapGb = p[Keys.DATA_CAP_GB] ?: 30f,
             cycleStartDay = p[Keys.CYCLE_START_DAY] ?: 1,
@@ -115,7 +115,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                 lockIconAspectRatio = p[Keys.LOCK_ASPECT] ?: true,
                 homePageCount = (p[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, 9),
                 pageTransition = p[Keys.PAGE_TRANSITION]?.let { runCatching { PageTransitionEffect.valueOf(it) }.getOrNull() } ?: PageTransitionEffect.CUBE_3D,
-                transitionDurationMs = (p[Keys.TRANSITION_MS] ?: 200).coerceIn(90, 400),
+                transitionDurationMs = (p[Keys.TRANSITION_MS] ?: 150).coerceIn(90, 400),
                 multiCenterTiltDeg = p[Keys.MULTI_CENTER_TILT] ?: -15f,
                 monthlyDataCapGb = p[Keys.DATA_CAP_GB] ?: 30f,
                 cycleStartDay = p[Keys.CYCLE_START_DAY] ?: 1,

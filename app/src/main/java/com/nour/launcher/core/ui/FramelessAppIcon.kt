@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -60,7 +61,7 @@ fun FramelessAppIcon(
     }
 
     val bitmap: ImageBitmap? = remember(drawable, widthPx, heightPx, homeStyle) {
-        drawable?.renderForStyle(
+        drawable?.cachedIcon(
             w = widthPx.coerceIn(64, 256),
             h = heightPx.coerceIn(64, 256),
             style = homeStyle
@@ -107,6 +108,29 @@ fun FramelessAppIcon(
             )
         }
     }
+}
+
+private data class IconBitmapKey(
+    val drawable: Drawable,
+    val width: Int,
+    val height: Int,
+    val drawBackground: Boolean
+)
+
+// Share rendered icons between the workspace, the drawer, and repeated drawer openings.
+private val iconBitmaps = object : LruCache<IconBitmapKey, ImageBitmap>(12 * 1024 * 1024) {
+    override fun sizeOf(key: IconBitmapKey, value: ImageBitmap): Int =
+        value.width * value.height * 4
+}
+
+private fun Drawable.cachedIcon(w: Int, h: Int, style: HomeStylePreset): ImageBitmap {
+    val key = IconBitmapKey(
+        drawable = this,
+        width = w,
+        height = h,
+        drawBackground = this is AdaptiveIconDrawable && style == HomeStylePreset.CLEAN_CLASSIC
+    )
+    return iconBitmaps[key] ?: renderForStyle(w, h, style).also { iconBitmaps.put(key, it) }
 }
 
 private fun Drawable.renderForStyle(w: Int, h: Int, style: HomeStylePreset): ImageBitmap {

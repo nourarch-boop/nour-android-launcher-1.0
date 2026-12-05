@@ -161,6 +161,7 @@ fun LauncherRootScreen(
     val totalPages = homePageCount + 2 // Page 0 = 00, Pages 1..homePageCount = Home, Last = EP
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { totalPages })
     val appsByKey = remember(apps) { apps.associateBy { it.key } }
+    val homeItemsByPage = remember(homeItems) { homeItems.groupBy { it.pageIndex } }
     var pendingDropApp by remember { mutableStateOf<AppInfo?>(null) }
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -421,7 +422,7 @@ fun LauncherRootScreen(
                             val homeIdx = page - 1
                             HomeGridPage(
                                 pageIndex = homeIdx,
-                                itemsOnPage = homeItems.filter { it.pageIndex == homeIdx },
+                                itemsOnPage = homeItemsByPage[homeIdx].orEmpty(),
                                 dockEntities = dockItems,
                                 appsByKey = appsByKey,
                                 settings = settings,
