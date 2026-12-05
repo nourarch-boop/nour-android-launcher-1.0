@@ -371,19 +371,6 @@ class LauncherActivity : ComponentActivity() {
             controlCenterVisible = true
             return
         }
-        if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER) {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
-            } else {
-                @Suppress("DEPRECATION")
-                overridePendingTransition(0, 0)
-            }
-            showSettings = false
-            controlCenterVisible = false
-            searchVisible = false
-            openMultiCenter()
-            return
-        }
         // Pressing the phone's Home button dismisses all overlays and returns to the primary Home page
         showSettings = false
         controlCenterVisible = false

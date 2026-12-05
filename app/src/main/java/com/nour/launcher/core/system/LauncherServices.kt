@@ -2,15 +2,12 @@ package com.nour.launcher.core.system
 
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
-import android.content.Intent
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
-import com.nour.launcher.LauncherActivity
 import com.nour.launcher.core.model.MediaPlaybackState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,58 +18,18 @@ import kotlinx.coroutines.flow.asStateFlow
  * - 3-Finger Pull Down -> Take Screenshot (GLOBAL_ACTION_TAKE_SCREENSHOT)
  * - Double-Tap -> Lock Screen (GLOBAL_ACTION_LOCK_SCREEN)
  * - Expand Notifications / Quick Settings / Recents
- * - Square Recents button intercept -> launches Nour Multi Center
  * Never reads or collects screen content.
  */
 class LauncherAccessibilityService : AccessibilityService() {
-
-    private var lastTriggerMs = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
     }
 
-    override fun onKeyEvent(event: KeyEvent?): Boolean {
-        if (event?.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_APP_SWITCH) {
-            launchMultiCenter()
-            return true
-        }
-        return super.onKeyEvent(event)
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString().orEmpty().lowercase()
-        val cls = event.className?.toString().orEmpty().lowercase()
-        val isRecentsWindow = cls.contains("recents") ||
-            cls.contains("overview") ||
-            (pkg.contains("launcher3") && cls.contains("quickstep")) ||
-            (pkg == "com.android.systemui" && cls.contains("recents"))
-
-        if (isRecentsWindow) {
-            val now = System.currentTimeMillis()
-            if (now - lastTriggerMs > 600L) {
-                lastTriggerMs = now
-                launchMultiCenter()
-            }
-        }
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() = Unit
-
-    private fun launchMultiCenter() {
-        val intent = Intent(this, LauncherActivity::class.java).apply {
-            action = ACTION_OPEN_MULTI_CENTER
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_NO_ANIMATION or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            )
-        }
-        runCatching { startActivity(intent) }
-    }
 
     override fun onDestroy() {
         if (instance === this) instance = null
@@ -80,7 +37,6 @@ class LauncherAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        const val ACTION_OPEN_MULTI_CENTER = "com.nour.launcher.ACTION_OPEN_MULTI_CENTER"
         @Volatile private var instance: LauncherAccessibilityService? = null
 
         fun isConnected(): Boolean = instance != null

@@ -272,11 +272,19 @@ fun LauncherRootScreen(
         }
     }
 
+    val launcherGesturesBlocked = controlCenterVisible || searchVisible || drawerVisible ||
+        isDraggingIcon || movingHomeItem != null || pendingDropApp != null || popupApp != null
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { rootWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .launcherGestures { trigger ->
+            .launcherGestures(
+                fastControlPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
+                    settings.gestureBindings[GestureTrigger.TOP_RIGHT_SWIPE_DOWN] == GestureAction.OPEN_CONTROL_CENTER,
+                fastNotificationsPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
+                    settings.gestureBindings[GestureTrigger.TOP_LEFT_SWIPE_DOWN] == GestureAction.EXPAND_NOTIFICATIONS
+            ) { trigger ->
                 // Pulling down while Multi Center is open always returns straight back to Desktop
                 if (multiCenterVisible) {
                     if (trigger == GestureTrigger.SWIPE_DOWN || trigger == GestureTrigger.TOP_RIGHT_SWIPE_DOWN) {
@@ -287,7 +295,7 @@ fun LauncherRootScreen(
                     }
                     return@launcherGestures
                 }
-                if (controlCenterVisible || searchVisible || drawerVisible || isDraggingIcon || movingHomeItem != null || pendingDropApp != null) return@launcherGestures
+                if (launcherGesturesBlocked) return@launcherGestures
                 // 1-finger Center Swipe Up / Down only trigger on Home Pages so 00 Page & EP scroll freely;
                 // Left-Side (Notifications) & Right-Side (Control Center) work on EVERY page!
                 val isHomePage = pagerState.currentPage in 1..homePageCount

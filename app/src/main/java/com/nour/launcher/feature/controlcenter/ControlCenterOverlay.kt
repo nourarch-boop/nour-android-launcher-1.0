@@ -1,6 +1,8 @@
 package com.nour.launcher.feature.controlcenter
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -75,8 +77,14 @@ fun ControlCenterOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
+        enter = fadeIn(tween(140)) + slideInVertically(
+            animationSpec = tween(140, easing = FastOutSlowInEasing),
+            initialOffsetY = { -it / 8 }
+        ),
+        exit = fadeOut(tween(110)) + slideOutVertically(
+            animationSpec = tween(110),
+            targetOffsetY = { -it / 8 }
+        ),
         modifier = modifier.fillMaxSize()
     ) {
         Box(
