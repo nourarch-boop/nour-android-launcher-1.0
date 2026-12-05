@@ -8,6 +8,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +94,7 @@ fun ControlCenterOverlay(
                     .background(plate.smokedSurfaceHigh)
                     .border(1.dp, plate.cardBorder, RoundedCornerShape(32.dp))
                     .clickable(enabled = false) {}
+                    .verticalScroll(rememberScrollState())
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -117,18 +123,31 @@ fun ControlCenterOverlay(
                     }
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val ringMode = when {
+                            hwState.isSilent -> "Silent"
+                            hwState.isVibrate -> "Vibrate"
+                            else -> "Ring"
+                        }
                         NourRotaryKnob(
                             value = hwState.volumeFraction,
                             onValueChange = {
                                 bridge.setMusicVolume(it)
                                 onRefreshHwState()
                             },
+                            onPress = {
+                                bridge.cycleRingerMode()
+                                onRefreshHwState()
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = "Volume"
+                                stateDescription = ringMode
+                            },
                             size = 116.dp
                         )
                         Spacer(Modifier.height(6.dp))
                         Text("Volume", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         Text(
-                            "${(hwState.volumeFraction * 100).roundToInt()}%",
+                            "$ringMode · ${(hwState.volumeFraction * 100).roundToInt()}%",
                             color = plate.onSmokedMuted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp
@@ -136,7 +155,7 @@ fun ControlCenterOverlay(
                     }
                 }
 
-                // 2. Middle Section: 2x3 Labeled Hardware Knob Pills (Concept C)
+                // 2. Hardware controls
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         KnobStatusPill(
@@ -195,6 +214,13 @@ fun ControlCenterOverlay(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    KnobStatusPill(
+                        title = "Location",
+                        subtitle = if (hwState.locationEnabled) "On" else "Off",
+                        checked = hwState.locationEnabled,
+                        onToggle = bridge::openLocationSettings,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 // 3. Bottom Section: Concept A Playback Pill + Rainbow Color Plate Badge

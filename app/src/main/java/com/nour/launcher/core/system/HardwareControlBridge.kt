@@ -3,11 +3,13 @@ package com.nour.launcher.core.system
 import android.Manifest
 import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -29,7 +31,9 @@ data class HardwareControlState(
     val brightnessFraction: Float = 0.7f,
     val volumeFraction: Float = 0.65f,
     val isMuted: Boolean = false,
-    val isVibrate: Boolean = false
+    val isVibrate: Boolean = false,
+    val isSilent: Boolean = false,
+    val locationEnabled: Boolean = false
 )
 
 class HardwareControlBridge(private val context: Context) {
@@ -82,8 +86,10 @@ class HardwareControlBridge(private val context: Context) {
             autoRotateOn = autoRotate,
             brightnessFraction = brightness,
             volumeFraction = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f),
-            isMuted = curVol == 0 || ringerMode == AudioManager.RINGER_MODE_SILENT,
-            isVibrate = ringerMode == AudioManager.RINGER_MODE_VIBRATE
+            isMuted = curVol == 0 || audioManager?.isStreamMute(AudioManager.STREAM_MUSIC) == true,
+            isVibrate = ringerMode == AudioManager.RINGER_MODE_VIBRATE,
+            isSilent = ringerMode == AudioManager.RINGER_MODE_SILENT,
+            locationEnabled = context.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
         )
     }
 
@@ -109,7 +115,7 @@ class HardwareControlBridge(private val context: Context) {
     fun toggleDnd() {
         val nm = notificationManager ?: return
         if (!nm.isNotificationPolicyAccessGranted) {
-            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            openSystemSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
             return
         }
         val next = if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
@@ -158,6 +164,34 @@ class HardwareControlBridge(private val context: Context) {
             AudioManager.RINGER_MODE_VIBRATE
         }
         runCatching { am.ringerMode = next }
+    }
+
+    fun cycleRingerMode() {
+        val am = audioManager ?: return
+        val nextMode = when (am.ringerMode) {
+            AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
+            AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
+            else -> AudioManager.RINGER_MODE_NORMAL
+        }
+        try {
+            am.ringerMode = nextMode
+        } catch (_: SecurityException) {
+            if (notificationManager?.isNotificationPolicyAccessGranted == false) {
+                openSystemSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            }
+        }
+    }
+
+    fun openLocationSettings() {
+        openSystemSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+    }
+
+    private fun openSystemSettings(action: String) {
+        try {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     /** Sanctioned Android 10+ inline Settings Panels for OS-restricted connectivity toggles. */

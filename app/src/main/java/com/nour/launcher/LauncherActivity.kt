@@ -322,10 +322,7 @@ class LauncherActivity : ComponentActivity() {
                                 hwState = app.hardwareBridge.readState()
                                 wakeVolumeHud()
                             },
-                            onOpenMultiCenter = {
-                                recentApps = app.recentAppsProvider.loadRecentApps()
-                                multiCenterVisible = true
-                            },
+                            onOpenMultiCenter = ::openMultiCenter,
                             onDismissRecentApp = { pkg ->
                                 app.recentAppsProvider.closeApp(pkg)
                                 recentApps = recentApps.filterNot { it.packageName == pkg }
@@ -384,8 +381,7 @@ class LauncherActivity : ComponentActivity() {
             showSettings = false
             controlCenterVisible = false
             searchVisible = false
-            recentApps = app.recentAppsProvider.loadRecentApps()
-            multiCenterVisible = true
+            openMultiCenter()
             return
         }
         // Pressing the phone's Home button dismisses all overlays and returns to the primary Home page
@@ -509,6 +505,15 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
+    private fun openMultiCenter() {
+        if (LauncherAccessibilityService.openSystemRecents()) {
+            multiCenterVisible = false
+        } else {
+            recentApps = app.recentAppsProvider.loadRecentApps()
+            multiCenterVisible = true
+        }
+    }
+
     private fun handleGestureAction(action: GestureAction, scrollToPage: suspend (Int) -> Unit) {
         when (action) {
             GestureAction.NONE -> Unit
@@ -523,10 +528,7 @@ class LauncherActivity : ComponentActivity() {
             }
             GestureAction.OPEN_END_PAGE -> lifecycleScope.launch { scrollToPage(2) }
             GestureAction.OPEN_PRE_HOME -> lifecycleScope.launch { scrollToPage(0) }
-            GestureAction.OPEN_MULTI_CENTER -> {
-                recentApps = app.recentAppsProvider.loadRecentApps()
-                multiCenterVisible = true
-            }
+            GestureAction.OPEN_MULTI_CENTER -> openMultiCenter()
             GestureAction.OPEN_SETTINGS -> showSettings = true
             GestureAction.TAKE_SCREENSHOT -> LauncherAccessibilityService.takeScreenshot()
             GestureAction.LOCK_SCREEN -> LauncherAccessibilityService.lockScreen()

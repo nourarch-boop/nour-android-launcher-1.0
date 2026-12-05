@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -217,52 +218,61 @@ fun NourRotaryKnob(
     steps: Int = 0,
     showTicks: Boolean = true,
     accentColor: Color = LocalNourColorPlate.current.seed,
-    onDragStateChange: (Boolean) -> Unit = {}
+    onDragStateChange: (Boolean) -> Unit = {},
+    onPress: (() -> Unit)? = null
 ) {
     val clamped = value.coerceIn(0f, 1f)
     val haptic = LocalHapticFeedback.current
-    val latestValue = androidx.compose.runtime.rememberUpdatedState(clamped)
+    val latestValue by rememberUpdatedState(clamped)
+    val latestValueChange by rememberUpdatedState(onValueChange)
+    val latestDragStateChange by rememberUpdatedState(onDragStateChange)
+    val canPress = onPress != null
 
     Canvas(
         modifier = modifier
             .size(size)
-            .pointerInput(steps) {
-                var lastStep = -1
-                val fullSweepPx = 360f * density // Slow, weighted precision: 360dp vertical drag = full 0..100%
+            .pointerInput(steps, canPress) {
+                val fullSweepPx = 360f * density
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    onDragStateChange(true)
+                    var dragging = !canPress
                     var prevY = down.position.y
-                    var running = latestValue.value
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: break
-                        if (!change.pressed) break
-                        change.consume()
-                        val dy = change.position.y - prevY
-                        prevY = change.position.y
-                        // Finger UP (dy < 0) = more, Finger DOWN (dy > 0) = less
-                        running = (running + (-dy / fullSweepPx)).coerceIn(0f, 1f)
-                        var out = running
-                        if (steps > 0) {
-                            val idx = (out * steps).roundToInt().coerceIn(0, steps)
-                            if (idx != lastStep) {
-                                lastStep = idx
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    var running = latestValue
+                    var lastStep = -1
+                    if (dragging) latestDragStateChange(true)
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                ?: break
+                            if (!change.pressed) break
+                            if (!dragging) {
+                                if ((change.position - down.position).getDistance() < viewConfiguration.touchSlop) {
+                                    continue
+                                }
+                                dragging = true
+                                latestDragStateChange(true)
                             }
-                            out = idx.toFloat() / steps.toFloat()
-                        } else {
-                            val bucket = (out * 20f).roundToInt()
+                            change.consume()
+                            val dy = change.position.y - prevY
+                            prevY = change.position.y
+                            if (dy == 0f) continue
+
+                            // Finger up increases the value, finger down decreases it.
+                            running = (running - dy / fullSweepPx).coerceIn(0f, 1f)
+                            val bucketCount = if (steps > 0) steps else 20
+                            val bucket = (running * bucketCount).roundToInt()
                             if (bucket != lastStep) {
                                 lastStep = bucket
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
+                            latestValueChange(if (steps > 0) bucket.toFloat() / steps else running)
                         }
-                        onValueChange(out)
+                    } finally {
+                        if (dragging) latestDragStateChange(false)
                     }
-                    onDragStateChange(false)
                 }
             }
+            .then(if (onPress != null) Modifier.clickable(onClick = onPress) else Modifier)
     ) {
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
