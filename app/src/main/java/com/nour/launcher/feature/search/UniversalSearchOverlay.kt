@@ -1,17 +1,16 @@
 package com.nour.launcher.feature.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -58,14 +59,14 @@ import com.nour.launcher.core.ui.LocalNourColorPlate
 /**
  * Swipe-Down Universal Search Overlay:
  * - Auto-focuses keyboard immediately on pull-down
- * - Instant prefix + fuzzy matching across all installed apps
+ * - Ranked name, initial, and category matches across installed apps
  * - Press Enter/Search on keyboard to launch the top result immediately
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun UniversalSearchOverlay(
+internal fun UniversalSearchOverlay(
     visible: Boolean,
-    apps: List<AppInfo>,
+    searchIndex: LauncherAppSearchIndex,
     settings: LauncherSettingsState,
     onLaunchApp: (AppInfo) -> Unit,
     onDragAppToHome: (AppInfo) -> Unit,
@@ -73,45 +74,41 @@ fun UniversalSearchOverlay(
     modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
-    var query by remember { mutableStateOf("") }
+    var query by remember(visible) { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            query = ""
-            runCatching { focusRequester.requestFocus() }
-        }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val dismissSearch = {
+        keyboard?.hide()
+        onDismiss()
     }
 
-    val results = remember(query, apps) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) {
-            apps.take(12)
-        } else {
-            apps.filter {
-                it.label.lowercase().contains(q) ||
-                    it.category.displayName.lowercase().contains(q)
-            }.sortedByDescending {
-                when {
-                    it.label.lowercase().startsWith(q) -> 3
-                    it.label.lowercase().split(" ").any { w -> w.startsWith(q) } -> 2
-                    else -> 1
-                }
-            }
-        }
-    }
+    BackHandler(enabled = visible, onBack = dismissSearch)
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 4 }),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 4 }),
+        enter = EnterTransition.None,
+        exit = fadeOut(tween(80)),
         modifier = modifier.fillMaxSize()
     ) {
+        val results = remember(query, searchIndex) {
+            if (query.isBlank()) searchIndex.apps.take(12) else searchIndex.search(query)
+        }
+        val listState = rememberLazyListState()
+        LaunchedEffect(visible) {
+            if (visible) {
+                focusRequester.requestFocus()
+                keyboard?.show()
+            }
+        }
+        LaunchedEffect(query) {
+            listState.scrollToItem(0)
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xE6080E12))
-                .clickable { onDismiss() }
+                .clickable(onClick = dismissSearch)
                 .statusBarsPadding()
                 .imePadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -123,17 +120,21 @@ fun UniversalSearchOverlay(
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = plate.seed) },
                 trailingIcon = {
                     IconButton(onClick = {
-                        if (query.isNotEmpty()) query = "" else onDismiss()
+                        if (query.isNotEmpty()) query = "" else dismissSearch()
                     }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = if (query.isNotEmpty()) "Clear search" else "Close search",
+                            tint = Color.White
+                        )
                     }
                 },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(
-                    onSearch = {
-                        results.firstOrNull()?.let {
-                            onDismiss()
+                    onGo = {
+                        if (query.isNotBlank()) results.firstOrNull()?.let {
+                            dismissSearch()
                             onLaunchApp(it)
                         }
                     }
@@ -148,12 +149,18 @@ fun UniversalSearchOverlay(
             Spacer(Modifier.height(14.dp))
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (results.isEmpty() && query.isNotBlank()) {
+                    item {
+                        Text("No apps found", color = plate.onSmokedMuted, fontSize = 14.sp)
+                    }
+                }
                 items(results, key = { it.key }) { app ->
                     Row(
                         modifier = Modifier
@@ -163,11 +170,11 @@ fun UniversalSearchOverlay(
                             .border(1.dp, plate.cardBorder, RoundedCornerShape(18.dp))
                             .combinedClickable(
                                 onClick = {
-                                    onDismiss()
+                                    dismissSearch()
                                     onLaunchApp(app)
                                 },
                                 onLongClick = {
-                                    onDismiss()
+                                    dismissSearch()
                                     onDragAppToHome(app)
                                 }
                             )
@@ -197,7 +204,7 @@ fun UniversalSearchOverlay(
                                 .clip(RoundedCornerShape(50))
                                 .background(plate.seed.copy(alpha = 0.14f))
                                 .clickable {
-                                    onDismiss()
+                                    dismissSearch()
                                     onDragAppToHome(app)
                                 }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)

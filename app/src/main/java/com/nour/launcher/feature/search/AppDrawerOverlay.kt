@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -58,6 +61,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nour.launcher.core.model.AppInfo
@@ -74,9 +78,9 @@ import com.nour.launcher.core.ui.LocalNourColorPlate
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AppDrawerOverlay(
+internal fun AppDrawerOverlay(
     visible: Boolean,
-    apps: List<AppInfo>,
+    searchIndex: LauncherAppSearchIndex,
     recentApps: List<RecentAppCard>,
     settings: LauncherSettingsState,
     onLaunchApp: (AppInfo) -> Unit,
@@ -120,19 +124,14 @@ fun AppDrawerOverlay(
             }
         }
 
-        val appsByPkg = remember(apps) { apps.associateBy { it.packageName } }
+        val appsByPkg = remember(searchIndex) { searchIndex.apps.associateBy { it.packageName } }
         val mostRecent = remember(recentApps, appsByPkg) {
             recentApps.mapNotNull { appsByPkg[it.packageName] }.distinctBy { it.key }.take(8)
         }
-        val filteredAll = remember(query, apps) {
-            if (query.isBlank()) {
-                apps
-            } else {
-                apps.filter {
-                    it.label.contains(query, ignoreCase = true) ||
-                        it.category.displayName.contains(query, ignoreCase = true)
-                }
-            }
+        val filteredAll = remember(query, searchIndex) { searchIndex.search(query) }
+        val gridState = rememberLazyGridState()
+        LaunchedEffect(query) {
+            gridState.scrollToItem(0)
         }
 
         Column(
@@ -163,6 +162,14 @@ fun AppDrawerOverlay(
                         }
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = {
+                        if (query.isNotBlank()) filteredAll.firstOrNull()?.let {
+                            keyboard?.hide()
+                            onDismiss()
+                            onLaunchApp(it)
+                        }
+                    }),
                     shape = RoundedCornerShape(20.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
@@ -191,6 +198,7 @@ fun AppDrawerOverlay(
             Spacer(Modifier.height(12.dp))
 
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(4),
                 contentPadding = PaddingValues(bottom = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -242,7 +250,11 @@ fun AppDrawerOverlay(
                 // Section 2: All Apps (or live filtered results)
                 item(span = { GridItemSpan(4) }) {
                     Text(
-                        text = if (query.isBlank()) "ALL APPS (${filteredAll.size})" else "RESULTS (${filteredAll.size})",
+                        text = when {
+                            query.isBlank() -> "ALL APPS (${filteredAll.size})"
+                            filteredAll.isEmpty() -> "No apps found"
+                            else -> "RESULTS (${filteredAll.size})"
+                        },
                         color = Color.White.copy(alpha = 0.7f),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,

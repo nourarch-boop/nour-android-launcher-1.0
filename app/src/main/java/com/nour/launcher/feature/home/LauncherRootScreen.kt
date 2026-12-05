@@ -89,6 +89,7 @@ import com.nour.launcher.feature.endpage.EndPageEP
 import com.nour.launcher.feature.multicenter.MultiCenterOverlay
 import com.nour.launcher.feature.prehome.PreHome00Page
 import com.nour.launcher.feature.search.AppDrawerOverlay
+import com.nour.launcher.feature.search.LauncherAppSearchIndex
 import com.nour.launcher.feature.search.UniversalSearchOverlay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -162,6 +163,7 @@ fun LauncherRootScreen(
     val totalPages = homePageCount + 2 // Page 0 = 00, Pages 1..homePageCount = Home, Last = EP
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { totalPages })
     val appsByKey = remember(apps) { apps.associateBy { it.key } }
+    val searchIndex = remember(apps) { LauncherAppSearchIndex(apps) }
     val homeItemsByPage = remember(homeItems) { homeItems.groupBy { it.pageIndex } }
     var pendingDropApp by remember { mutableStateOf<AppInfo?>(null) }
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
@@ -589,7 +591,7 @@ fun LauncherRootScreen(
         // Center Dock App Drawer (Instant-Focus Search + Most Recent + All Apps)
         AppDrawerOverlay(
             visible = drawerVisible,
-            apps = apps,
+            searchIndex = searchIndex,
             recentApps = recentApps,
             settings = settings,
             onLaunchApp = onLaunchApp,
@@ -606,7 +608,7 @@ fun LauncherRootScreen(
         // Swipe-Down Universal Search Overlay
         UniversalSearchOverlay(
             visible = searchVisible,
-            apps = apps,
+            searchIndex = searchIndex,
             settings = settings,
             onLaunchApp = onLaunchApp,
             onDragAppToHome = { appToAdd ->
