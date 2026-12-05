@@ -6,9 +6,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 
 @Immutable
 data class NourColorPlate(
@@ -47,8 +49,11 @@ fun NourLauncherTheme(
     darkMode: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val seed = Color(seedColorArgb)
-    val plate = buildColorPlate(seed, darkMode)
+    val chosenSeed = remember(seedColorArgb) { Color(seedColorArgb) }
+    val seed = remember(chosenSeed, darkMode) { readableSeed(chosenSeed, darkMode) }
+    val plate = remember(chosenSeed, seed, darkMode) {
+        buildColorPlate(chosenSeed, darkMode).copy(seed = seed, accentGlow = seed.copy(alpha = 0.55f))
+    }
     val colorScheme = if (darkMode) {
         darkColorScheme(
             primary = seed,
@@ -80,4 +85,22 @@ fun NourLauncherTheme(
             content = content
         )
     }
+}
+
+// Keep very dark and very pale custom seeds visible against their theme surfaces.
+private fun readableSeed(color: Color, darkMode: Boolean): Color {
+    val targetLuminance = if (darkMode) 0.20f else 0.65f
+    fun readable(candidate: Color): Boolean =
+        if (darkMode) candidate.luminance() >= targetLuminance else candidate.luminance() <= targetLuminance
+
+    if (readable(color)) return color
+
+    val target = if (darkMode) Color.White else Color.Black
+    var lower = 0f
+    var upper = 1f
+    repeat(8) {
+        val middle = (lower + upper) / 2f
+        if (readable(lerp(color, target, middle))) upper = middle else lower = middle
+    }
+    return lerp(color, target, upper)
 }

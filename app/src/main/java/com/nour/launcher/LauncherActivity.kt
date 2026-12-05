@@ -489,12 +489,8 @@ class LauncherActivity : ComponentActivity() {
     }
 
     private fun openMultiCenter() {
-        if (LauncherAccessibilityService.openSystemRecents()) {
-            multiCenterVisible = false
-        } else {
-            recentApps = app.recentAppsProvider.loadRecentApps()
-            multiCenterVisible = true
-        }
+        recentApps = app.recentAppsProvider.loadRecentApps()
+        multiCenterVisible = true
     }
 
     private fun handleGestureAction(action: GestureAction, scrollToPage: suspend (Int) -> Unit) {

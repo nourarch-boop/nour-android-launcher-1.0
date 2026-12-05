@@ -23,11 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,6 +81,19 @@ fun SettingsScreen(
 ) {
     val plate = LocalNourColorPlate.current
     var activeTab by remember { mutableStateOf(SettingsTab.APPEARANCE) }
+    var showSeedPicker by rememberSaveable { mutableStateOf(false) }
+
+    if (showSeedPicker) {
+        SeedColorPickerDialog(
+            initialArgb = settings.seedColorArgb,
+            onApply = { argb ->
+                onUpdateSettings { it.copy(seedColorArgb = argb) }
+                showSeedPicker = false
+            },
+            onDismiss = { showSeedPicker = false }
+        )
+    }
+
 
     Column(
         modifier = modifier
@@ -177,6 +192,20 @@ fun SettingsScreen(
                                             )
                                             .clickable { onUpdateSettings { it.copy(seedColorArgb = argb) } }
                                     )
+                                }
+                            }
+                            OutlinedButton(onClick = { showSeedPicker = true }) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(16.dp)
+                                            .background(Color(settings.seedColorArgb), CircleShape)
+                                            .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                                    )
+                                    Text("Choose color · #${seedHex(settings.seedColorArgb)}", color = plate.onSmoked)
                                 }
                             }
                         }
