@@ -1,0 +1,621 @@
+package com.nour.launcher
+
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Intent
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.nour.launcher.core.data.WorkspaceContainer
+import com.nour.launcher.core.data.WorkspaceItemEntity
+import com.nour.launcher.core.model.GestureAction
+import com.nour.launcher.core.model.LauncherSettingsState
+import com.nour.launcher.core.model.MonthlyDataUsage
+import com.nour.launcher.core.model.NetworkSpeedSample
+import com.nour.launcher.core.model.RecentAppCard
+import com.nour.launcher.core.system.HardwareControlState
+import com.nour.launcher.core.system.LauncherAccessibilityService
+import com.nour.launcher.core.system.LauncherNotificationListener
+import com.nour.launcher.core.system.NetworkSpeedStatusService
+import com.nour.launcher.core.system.PermissionChecklistItem
+import com.nour.launcher.core.ui.NourLauncherTheme
+import com.nour.launcher.feature.home.LauncherRootScreen
+import com.nour.launcher.feature.onboarding.PermissionsWizardScreen
+import com.nour.launcher.feature.settings.SettingsScreen
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class LauncherActivity : ComponentActivity() {
+
+    private lateinit var app: NourLauncherApp
+
+    private var permissionItems by mutableStateOf<List<PermissionChecklistItem>>(emptyList())
+    private var showPermissionsWizard by mutableStateOf(false)
+    private var showSettings by mutableStateOf(false)
+    private var controlCenterVisible by mutableStateOf(false)
+    private var searchVisible by mutableStateOf(false)
+    private var drawerVisible by mutableStateOf(false)
+    private var multiCenterVisible by mutableStateOf(false)
+    private var homePressTick by mutableStateOf(0)
+    private var ramRefreshTick by mutableStateOf(0)
+    private var volumeHudVisible by mutableStateOf(false)
+    private var volumeHudDragging by mutableStateOf(false)
+    private var hwState by mutableStateOf(HardwareControlState())
+    private var monthlyUsage by mutableStateOf(MonthlyDataUsage())
+    private var recentApps by mutableStateOf<List<RecentAppCard>>(emptyList())
+    private var volumeDismissJob: Job? = null
+    private var pendingWidgetId: Int = -1
+
+    private val runtimePermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { refreshPermissions() }
+
+    private val roleAndSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { refreshPermissions() }
+
+    private val bindWidgetLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK && pendingWidgetId != -1) {
+            saveBoundPreHomeWidget(pendingWidgetId)
+        } else if (pendingWidgetId != -1) {
+            app.widgetController.deleteWidget(pendingWidgetId)
+        }
+        pendingWidgetId = -1
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        enableHighRefreshRate()
+        app = application as NourLauncherApp
+
+        lifecycleScope.launch {
+            app.appRepository.loadInstalledApps()
+            seedInitialHomeItemsIfEmpty()
+        }
+        NetworkSpeedStatusService.start(this)
+
+        setContent {
+            val loadedSettings by app.preferences.settingsFlow.collectAsState(initial = null)
+            val settings = loadedSettings ?: return@setContent
+            val apps by app.appRepository.apps.collectAsState()
+            val homeItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME).collectAsState(initial = emptyList())
+            val dockItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.DOCK).collectAsState(initial = emptyList())
+            val preHomeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.PRE_HOME_00).collectAsState(initial = emptyList())
+            val speed by app.speedMonitor.observeSpeed(1000L).collectAsState(initial = NetworkSpeedSample())
+            val mediaState by LauncherNotificationListener.mediaState.collectAsState()
+
+            LaunchedEffect(loadedSettings?.onboardingCompleted) {
+                val done = loadedSettings?.onboardingCompleted ?: return@LaunchedEffect
+                if (!done) {
+                    refreshPermissions()
+                    showPermissionsWizard = true
+                }
+            }
+
+            NourLauncherTheme(
+                seedColorArgb = settings.seedColorArgb,
+                darkMode = settings.darkMode
+            ) {
+                when {
+                    showPermissionsWizard -> {
+                        PermissionsWizardScreen(
+                            items = permissionItems,
+                            onRequestPermission = { item -> requestPermissionItem(item) },
+                            onContinue = {
+                                showPermissionsWizard = false
+                                lifecycleScope.launch { app.preferences.setOnboardingCompleted(true) }
+                            }
+                        )
+                    }
+
+                    showSettings -> {
+                        SettingsScreen(
+                            settings = settings,
+                            onUpdateSettings = { transform ->
+                                lifecycleScope.launch { app.preferences.updateSettings(transform) }
+                            },
+                            onSetGesture = { trigger, action ->
+                                lifecycleScope.launch { app.preferences.setGestureBinding(trigger, action) }
+                            },
+                            onOpenPermissionsWizard = {
+                                refreshPermissions()
+                                showSettings = false
+                                showPermissionsWizard = true
+                            },
+                            onClose = { showSettings = false }
+                        )
+                    }
+
+                    else -> {
+                        LauncherRootScreen(
+                            settings = settings,
+                            apps = apps,
+                            homeItems = homeItems,
+                            dockItems = dockItems,
+                            preHomeWidgets = preHomeWidgets,
+                            speed = speed,
+                            monthlyUsage = monthlyUsage,
+                            hwState = hwState,
+                            mediaState = mediaState,
+                            recentApps = recentApps,
+                            controlCenterVisible = controlCenterVisible,
+                            searchVisible = searchVisible,
+                            drawerVisible = drawerVisible,
+                            volumeHudVisible = volumeHudVisible,
+                            multiCenterVisible = multiCenterVisible,
+                            homePressTick = homePressTick,
+                            widgetController = app.widgetController,
+                            hwBridge = app.hardwareBridge,
+                            onLaunchApp = { app.appRepository.launchApp(it) },
+                            onResumePackage = { app.appRepository.launchPackage(it) },
+                            onPlaceAppOnHome = { appToAdd, homePageIdx, cx, cy ->
+                                lifecycleScope.launch {
+                                    app.database.workspaceDao().upsert(
+                                        WorkspaceItemEntity(
+                                            type = "APP",
+                                            container = WorkspaceContainer.HOME,
+                                            pageIndex = homePageIdx,
+                                            cellX = cx,
+                                            cellY = cy,
+                                            componentKey = appToAdd.key
+                                        )
+                                    )
+                                }
+                            },
+                            onBatchAddAppsToHome = { selectedApps, targetHomeIdx ->
+                                lifecycleScope.launch {
+                                    val cols = settings.gridColumns
+                                    val rows = settings.gridRows
+                                    val occupied = homeItems
+                                        .filter { it.pageIndex == targetHomeIdx }
+                                        .map { it.cellX to it.cellY }
+                                        .toMutableSet()
+                                    for (appToAdd in selectedApps) {
+                                        var placed = false
+                                        for (cy in 0 until rows) {
+                                            for (cx in 0 until cols) {
+                                                if ((cx to cy) !in occupied) {
+                                                    occupied += (cx to cy)
+                                                    app.database.workspaceDao().upsert(
+                                                        WorkspaceItemEntity(
+                                                            type = "APP",
+                                                            container = WorkspaceContainer.HOME,
+                                                            pageIndex = targetHomeIdx,
+                                                            cellX = cx,
+                                                            cellY = cy,
+                                                            componentKey = appToAdd.key
+                                                        )
+                                                    )
+                                                    placed = true
+                                                    break
+                                                }
+                                            }
+                                            if (placed) break
+                                        }
+                                    }
+                                }
+                            },
+                            onPlaceAppInDock = { appToAdd ->
+                                lifecycleScope.launch {
+                                    val count = app.database.workspaceDao().countInContainer(WorkspaceContainer.DOCK)
+                                    app.database.workspaceDao().upsert(
+                                        WorkspaceItemEntity(
+                                            type = "APP",
+                                            container = WorkspaceContainer.DOCK,
+                                            pageIndex = count,
+                                            cellX = count,
+                                            cellY = 0,
+                                            componentKey = appToAdd.key
+                                        )
+                                    )
+                                }
+                            },
+                            onMoveHomeItem = { item, homePageIdx, cx, cy ->
+                                lifecycleScope.launch {
+                                    // Moving from Dock to Home or relocating within Home
+                                    app.database.workspaceDao().upsert(
+                                        item.copy(
+                                            container = WorkspaceContainer.HOME,
+                                            pageIndex = homePageIdx,
+                                            cellX = cx,
+                                            cellY = cy
+                                        )
+                                    )
+                                }
+                            },
+                            onMoveItemToDock = { item ->
+                                lifecycleScope.launch {
+                                    val count = app.database.workspaceDao().countInContainer(WorkspaceContainer.DOCK)
+                                    app.database.workspaceDao().upsert(
+                                        item.copy(
+                                            container = WorkspaceContainer.DOCK,
+                                            pageIndex = count,
+                                            cellX = count,
+                                            cellY = 0
+                                        )
+                                    )
+                                }
+                            },
+                            onRemoveHomeItem = { item ->
+                                lifecycleScope.launch {
+                                    app.database.workspaceDao().deleteById(item.id)
+                                }
+                            },
+                            onAddHomePage = {
+                                lifecycleScope.launch {
+                                    app.preferences.updateSettings { it.copy(homePageCount = (it.homePageCount + 1).coerceAtMost(9)) }
+                                }
+                            },
+                            onRemoveLastHomePage = {
+                                lifecycleScope.launch {
+                                    app.preferences.updateSettings { it.copy(homePageCount = (it.homePageCount - 1).coerceAtLeast(1)) }
+                                }
+                            },
+                            onGestureAction = { action, scrollToPage -> handleGestureAction(action, scrollToPage) },
+                            onRequestAddWidget = { info -> requestBindPreHomeWidget(info) },
+                            onRemoveWidget = { item ->
+                                lifecycleScope.launch {
+                                    item.appWidgetId?.let { app.widgetController.deleteWidget(it) }
+                                    app.database.workspaceDao().deleteById(item.id)
+                                }
+                            },
+                            onRequestUsagePermission = {
+                                app.permissions.intentFor("usage_stats")?.let { roleAndSettingsLauncher.launch(it) }
+                            },
+                            onRefreshHwState = { hwState = app.hardwareBridge.readState() },
+                            onCycleColorPlate = {
+                                val palette = listOf(0xFF2EE59D, 0xFF22D3EE, 0xFF3B82F6, 0xFFFF9F1C, 0xFFA78BFA, 0xFFFB7185)
+                                val next = palette[(palette.indexOf(settings.seedColorArgb) + 1) % palette.size]
+                                lifecycleScope.launch { app.preferences.updateSettings { it.copy(seedColorArgb = next) } }
+                            },
+                            onOpenControlCenter = {
+                                hwState = app.hardwareBridge.readState()
+                                controlCenterVisible = true
+                            },
+                            onDismissControlCenter = { controlCenterVisible = false },
+                            onDismissSearch = { searchVisible = false },
+                            onOpenAppDrawer = {
+                                drawerVisible = true
+                                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    val fresh = app.recentAppsProvider.loadRecentApps()
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        recentApps = fresh
+                                    }
+                                }
+                            },
+                            onDismissAppDrawer = { drawerVisible = false },
+                            onVolumeHudChange = { fraction ->
+                                app.hardwareBridge.setMusicVolume(fraction)
+                                hwState = app.hardwareBridge.readState()
+                                wakeVolumeHud()
+                            },
+                            onVolumeHudDragChange = { dragging ->
+                                volumeHudDragging = dragging
+                                if (!dragging) wakeVolumeHud() else volumeDismissJob?.cancel()
+                            },
+                            onToggleMute = {
+                                app.hardwareBridge.toggleMute()
+                                hwState = app.hardwareBridge.readState()
+                                wakeVolumeHud()
+                            },
+                            onToggleVibrate = {
+                                app.hardwareBridge.toggleVibrate()
+                                hwState = app.hardwareBridge.readState()
+                                wakeVolumeHud()
+                            },
+                            onOpenMultiCenter = {
+                                recentApps = app.recentAppsProvider.loadRecentApps()
+                                multiCenterVisible = true
+                            },
+                            onDismissRecentApp = { pkg ->
+                                app.recentAppsProvider.closeApp(pkg)
+                                recentApps = recentApps.filterNot { it.packageName == pkg }
+                            },
+                            onClearRecentApps = {
+                                val visiblePkgs = recentApps.map { it.packageName }
+                                recentApps = emptyList()
+                                multiCenterVisible = false
+                                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    app.recentAppsProvider.closeAll(visiblePkgs)
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        android.widget.Toast.makeText(
+                                            this@LauncherActivity,
+                                            "Closed all background apps",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onCloseMultiCenter = { multiCenterVisible = false },
+                            onOpenSettings = { showSettings = true },
+                            onCleanRam = { cleanRamNow() },
+                            ramRefreshTick = ramRefreshTick
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == ACTION_OPEN_CONTROL_CENTER) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            } else {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
+            showSettings = false
+            searchVisible = false
+            drawerVisible = false
+            multiCenterVisible = false
+            hwState = app.hardwareBridge.readState()
+            controlCenterVisible = true
+            return
+        }
+        if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            } else {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
+            showSettings = false
+            controlCenterVisible = false
+            searchVisible = false
+            recentApps = app.recentAppsProvider.loadRecentApps()
+            multiCenterVisible = true
+            return
+        }
+        // Pressing the phone's Home button dismisses all overlays and returns to the primary Home page
+        showSettings = false
+        controlCenterVisible = false
+        searchVisible = false
+        drawerVisible = false
+        multiCenterVisible = false
+        homePressTick++
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.widgetController.startListening()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableHighRefreshRate()
+        refreshPermissions()
+        hwState = app.hardwareBridge.readState()
+        monthlyUsage = app.dataCycleMonitor.queryMonthlyCycle()
+    }
+
+    /**
+     * Request up to 90 FPS (or highest supported >=90Hz mode) and hardware acceleration
+     * for silky-smooth page transitions.
+     */
+    private fun enableHighRefreshRate() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return
+        val currentMode = activeDisplay.mode
+        val supported = activeDisplay.supportedModes
+            .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+        // Prefer 90Hz mode if available, otherwise highest mode up to 90-120Hz
+        val preferred = supported
+            .filter { it.refreshRate in 88f..92f }
+            .maxByOrNull { it.refreshRate }
+            ?: supported.maxByOrNull { it.refreshRate }
+        val attrs = window.attributes
+        if (preferred != null) {
+            attrs.preferredDisplayModeId = preferred.modeId
+            attrs.preferredRefreshRate = preferred.refreshRate
+        } else {
+            attrs.preferredRefreshRate = 90f
+        }
+        window.attributes = attrs
+    }
+
+    override fun onStop() {
+        app.widgetController.stopListening()
+        super.onStop()
+    }
+
+    /**
+     * Intercept physical Volume Up / Volume Down buttons to float the Nour Sketch Volume Knob HUD
+     * for 2.0 seconds (suppressing stock Android volume slider inside the launcher).
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    app.hardwareBridge.stepMusicVolume(AudioManager.ADJUST_RAISE)
+                    hwState = app.hardwareBridge.readState()
+                    wakeVolumeHud()
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    app.hardwareBridge.stepMusicVolume(AudioManager.ADJUST_LOWER)
+                    hwState = app.hardwareBridge.readState()
+                    wakeVolumeHud()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun wakeVolumeHud() {
+        volumeHudVisible = true
+        volumeDismissJob?.cancel()
+        if (!volumeHudDragging) {
+            volumeDismissJob = lifecycleScope.launch {
+                delay(2000L)
+                volumeHudVisible = false
+            }
+        }
+    }
+
+    private fun cleanRamNow() {
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val am = getSystemService(android.app.ActivityManager::class.java)
+            val before = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(before)
+
+            // Kill all background processes across the device + request GC
+            app.recentAppsProvider.closeAll(recentApps.map { it.packageName })
+            System.gc()
+            delay(280L)
+
+            val after = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(after)
+            val freedMb = ((after.availMem - before.availMem) / (1024L * 1024L)).coerceAtLeast(0L)
+            val totalGb = after.totalMem / 1_073_741_824.0
+            val usedGb = (after.totalMem - after.availMem) / 1_073_741_824.0
+            val msg = if (freedMb > 0L) {
+                String.format("RAM cleared · Freed %d MB (%.1f/%.0f GB)", freedMb, usedGb, totalGb)
+            } else {
+                String.format("RAM optimized · %.1f/%.0f GB", usedGb, totalGb)
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                recentApps = emptyList()
+                ramRefreshTick++
+                android.widget.Toast.makeText(this@LauncherActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun handleGestureAction(action: GestureAction, scrollToPage: suspend (Int) -> Unit) {
+        when (action) {
+            GestureAction.NONE -> Unit
+            GestureAction.OPEN_SEARCH -> {
+                controlCenterVisible = false
+                searchVisible = true
+            }
+            GestureAction.OPEN_CONTROL_CENTER -> {
+                searchVisible = false
+                hwState = app.hardwareBridge.readState()
+                controlCenterVisible = true
+            }
+            GestureAction.OPEN_END_PAGE -> lifecycleScope.launch { scrollToPage(2) }
+            GestureAction.OPEN_PRE_HOME -> lifecycleScope.launch { scrollToPage(0) }
+            GestureAction.OPEN_MULTI_CENTER -> {
+                recentApps = app.recentAppsProvider.loadRecentApps()
+                multiCenterVisible = true
+            }
+            GestureAction.OPEN_SETTINGS -> showSettings = true
+            GestureAction.TAKE_SCREENSHOT -> LauncherAccessibilityService.takeScreenshot()
+            GestureAction.LOCK_SCREEN -> LauncherAccessibilityService.lockScreen()
+            GestureAction.EXPAND_NOTIFICATIONS -> LauncherAccessibilityService.expandNotifications()
+            GestureAction.TOGGLE_FLASHLIGHT -> {
+                app.hardwareBridge.toggleFlashlight()
+                hwState = app.hardwareBridge.readState()
+            }
+        }
+    }
+
+    private fun refreshPermissions() {
+        permissionItems = app.permissions.evaluateAll()
+    }
+
+    private fun requestPermissionItem(item: PermissionChecklistItem) {
+        if (item.id == "runtime") {
+            runtimePermLauncher.launch(app.permissions.requiredRuntimePermissions())
+            return
+        }
+        app.permissions.intentFor(item.id)?.let { roleAndSettingsLauncher.launch(it) }
+    }
+
+    private fun requestBindPreHomeWidget(info: AppWidgetProviderInfo) {
+        val widgetId = app.widgetController.appWidgetHost.allocateAppWidgetId()
+        val allowed = app.widgetController.appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider)
+        if (allowed) {
+            saveBoundPreHomeWidget(widgetId)
+        } else {
+            pendingWidgetId = widgetId
+            val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+            }
+            bindWidgetLauncher.launch(bindIntent)
+        }
+    }
+
+    private fun saveBoundPreHomeWidget(widgetId: Int) {
+        lifecycleScope.launch {
+            val count = app.database.workspaceDao().countInContainer(WorkspaceContainer.PRE_HOME_00)
+            app.database.workspaceDao().upsert(
+                WorkspaceItemEntity(
+                    type = "WIDGET",
+                    container = WorkspaceContainer.PRE_HOME_00,
+                    pageIndex = count + 1,
+                    cellX = 0,
+                    cellY = count + 1,
+                    appWidgetId = widgetId,
+                    heightDp = 180
+                )
+            )
+        }
+    }
+
+    private suspend fun seedInitialHomeItemsIfEmpty() {
+        val dao = app.database.workspaceDao()
+        val installed = app.appRepository.apps.value
+        if (dao.countInContainer(WorkspaceContainer.HOME) == 0) {
+            installed.take(12).forEachIndexed { idx, info ->
+                dao.upsert(
+                    WorkspaceItemEntity(
+                        type = "APP",
+                        container = WorkspaceContainer.HOME,
+                        pageIndex = 0,
+                        cellX = idx % 4,
+                        cellY = idx / 4,
+                        componentKey = info.key
+                    )
+                )
+            }
+        }
+        if (dao.countInContainer(WorkspaceContainer.DOCK) == 0) {
+            installed.take(5).forEachIndexed { idx, info ->
+                dao.upsert(
+                    WorkspaceItemEntity(
+                        type = "APP",
+                        container = WorkspaceContainer.DOCK,
+                        pageIndex = idx,
+                        cellX = idx,
+                        cellY = 0,
+                        componentKey = info.key
+                    )
+                )
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_OPEN_CONTROL_CENTER = "com.nour.launcher.ACTION_OPEN_CONTROL_CENTER"
+    }
+}

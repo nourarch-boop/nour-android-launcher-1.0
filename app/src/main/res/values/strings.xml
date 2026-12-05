@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nour Launcher</string>
+    <string name="accessibility_service_label">Nour Launcher Gestures</string>
+    <string name="accessibility_service_description">Enables 3-finger pull-down screenshot, double-tap lock screen, and Control Center system shortcuts. Nour Launcher never reads or collects screen content.</string>
+    <string name="notification_listener_label">Nour Launcher Media &amp; Badges</string>
+</resources>

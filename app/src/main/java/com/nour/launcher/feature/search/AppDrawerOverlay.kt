@@ -1,0 +1,292 @@
+package com.nour.launcher.feature.search
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nour.launcher.core.model.AppInfo
+import com.nour.launcher.core.model.LauncherSettingsState
+import com.nour.launcher.core.model.RecentAppCard
+import com.nour.launcher.core.ui.FramelessAppIcon
+import com.nour.launcher.core.ui.LocalNourColorPlate
+import kotlinx.coroutines.delay
+
+/**
+ * Full App Drawer launched from the center Dock Drawer Icon:
+ * - Top Search Bar auto-focused & ready to type immediately
+ * - Section 1: Most Recently Used apps
+ * - Section 2: All Installed Apps (A-Z) below
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AppDrawerOverlay(
+    visible: Boolean,
+    apps: List<AppInfo>,
+    recentApps: List<RecentAppCard>,
+    settings: LauncherSettingsState,
+    onLaunchApp: (AppInfo) -> Unit,
+    onDragAppToHome: (AppInfo) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val plate = LocalNourColorPlate.current
+    var query by remember(visible) { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    BackHandler(enabled = visible) {
+        keyboard?.hide()
+        onDismiss()
+    }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            delay(16L)
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(90)),
+        exit = fadeOut(animationSpec = tween(80)),
+        modifier = modifier.fillMaxSize()
+    ) {
+        val appsByPkg = remember(apps) { apps.associateBy { it.packageName } }
+        val mostRecent = remember(recentApps, appsByPkg) {
+            recentApps.mapNotNull { appsByPkg[it.packageName] }.distinctBy { it.key }.take(8)
+        }
+        val filteredAll = remember(query, apps) {
+            if (query.isBlank()) {
+                apps
+            } else {
+                apps.filter {
+                    it.label.contains(query, ignoreCase = true) ||
+                        it.category.displayName.contains(query, ignoreCase = true)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xEE090E12))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            // Instant-Focus Top Search Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search apps...", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = plate.seed) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.7f))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = plate.seed,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                        focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                        unfocusedContainerColor = Color.White.copy(alpha = 0.06f),
+                        cursorColor = plate.seed
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester)
+                )
+                IconButton(
+                    onClick = {
+                        keyboard?.hide()
+                        onDismiss()
+                    }
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close Drawer", tint = Color.White)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                contentPadding = PaddingValues(bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                // Section 1: Most Recently Used (shown when not typing a search query)
+                if (query.isBlank() && mostRecent.isNotEmpty()) {
+                    item(span = { GridItemSpan(4) }) {
+                        Text(
+                            text = "MOST RECENTLY USED",
+                            color = plate.seed,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp, start = 4.dp)
+                        )
+                    }
+                    items(mostRecent, key = { "recent_${it.key}" }) { app ->
+                        DrawerAppTile(
+                            app = app,
+                            settings = settings,
+                            accentColor = plate.seed,
+                            onClick = {
+                                keyboard?.hide()
+                                onDismiss()
+                                onLaunchApp(app)
+                            },
+                            onLongClick = {
+                                keyboard?.hide()
+                                onDismiss()
+                                onDragAppToHome(app)
+                            }
+                        )
+                    }
+                    item(span = { GridItemSpan(4) }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .height(1.dp)
+                                .background(Color.White.copy(alpha = 0.12f))
+                        )
+                    }
+                }
+
+                // Section 2: All Apps (or live filtered results)
+                item(span = { GridItemSpan(4) }) {
+                    Text(
+                        text = if (query.isBlank()) "ALL APPS (${filteredAll.size})" else "RESULTS (${filteredAll.size})",
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp, start = 4.dp)
+                    )
+                }
+
+                items(filteredAll, key = { "all_${it.key}" }) { app ->
+                    DrawerAppTile(
+                        app = app,
+                        settings = settings,
+                        accentColor = plate.seed,
+                        onClick = {
+                            keyboard?.hide()
+                            onDismiss()
+                            onLaunchApp(app)
+                        },
+                        onLongClick = {
+                            keyboard?.hide()
+                            onDismiss()
+                            onDragAppToHome(app)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerAppTile(
+    app: AppInfo,
+    settings: LauncherSettingsState,
+    accentColor: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 4.dp)
+    ) {
+        FramelessAppIcon(
+            drawable = app.icon,
+            contentDescription = app.label,
+            widthPx = settings.iconWidthPx,
+            heightPx = settings.iconHeightPx,
+            iconShape = settings.iconShape,
+            homeStyle = settings.homeStylePreset,
+            accentColor = accentColor
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = app.label,
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
