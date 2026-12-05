@@ -218,37 +218,20 @@ class LauncherActivity : ComponentActivity() {
                                     )
                                 }
                             },
-                            onBatchAddAppsToHome = { selectedApps, targetHomeIdx ->
+                            onBatchAddAppsToHome = { placements, targetHomeIdx ->
                                 lifecycleScope.launch {
-                                    val cols = settings.gridColumns
-                                    val rows = settings.gridRows
-                                    val occupied = homeItems
-                                        .filter { it.pageIndex == targetHomeIdx }
-                                        .map { it.cellX to it.cellY }
-                                        .toMutableSet()
-                                    for (appToAdd in selectedApps) {
-                                        var placed = false
-                                        for (cy in 0 until rows) {
-                                            for (cx in 0 until cols) {
-                                                if ((cx to cy) !in occupied) {
-                                                    occupied += (cx to cy)
-                                                    app.database.workspaceDao().upsert(
-                                                        WorkspaceItemEntity(
-                                                            type = "APP",
-                                                            container = WorkspaceContainer.HOME,
-                                                            pageIndex = targetHomeIdx,
-                                                            cellX = cx,
-                                                            cellY = cy,
-                                                            componentKey = appToAdd.key
-                                                        )
-                                                    )
-                                                    placed = true
-                                                    break
-                                                }
-                                            }
-                                            if (placed) break
+                                    app.database.workspaceDao().insertAll(
+                                        placements.map { (appToAdd, position) ->
+                                            WorkspaceItemEntity(
+                                                type = "APP",
+                                                container = WorkspaceContainer.HOME,
+                                                pageIndex = targetHomeIdx,
+                                                cellX = position.x,
+                                                cellY = position.y,
+                                                componentKey = appToAdd.key
+                                            )
                                         }
-                                    }
+                                    )
                                 }
                             },
                             onPlaceAppInDock = { appToAdd ->

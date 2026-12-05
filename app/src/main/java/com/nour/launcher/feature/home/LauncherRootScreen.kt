@@ -1,5 +1,7 @@
 package com.nour.launcher.feature.home
 
+import android.widget.Toast
+
 import android.app.ActivityManager
 import android.appwidget.AppWidgetProviderInfo
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -7,6 +9,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -36,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,6 +58,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -125,7 +131,7 @@ fun LauncherRootScreen(
     onUninstallApp: (AppInfo) -> Unit,
     onResumePackage: (String) -> Unit,
     onPlaceAppOnHome: (app: AppInfo, homePageIndex: Int, cellX: Int, cellY: Int) -> Unit,
-    onBatchAddAppsToHome: (apps: List<AppInfo>, homePageIndex: Int) -> Unit,
+    onBatchAddAppsToHome: (apps: List<Pair<AppInfo, IntOffset>>, homePageIndex: Int) -> Unit,
     onPlaceAppInDock: (app: AppInfo) -> Unit,
     onMoveHomeItem: (item: WorkspaceItemEntity, homePageIndex: Int, cellX: Int, cellY: Int) -> Unit,
     onMoveItemToDock: (item: WorkspaceItemEntity) -> Unit,
@@ -169,9 +175,13 @@ fun LauncherRootScreen(
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
     var activeDragEntity by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var dragScreenPos by remember { mutableStateOf(Offset.Zero) }
-    var dragStartScreenPos by remember { mutableStateOf(Offset.Zero) }
-    var dragMovedDistance by remember { mutableStateOf(0f) }
-    var homeCanvasBounds by remember { mutableStateOf(Rect.Zero) }
+    var dragStartPos by remember { mutableStateOf(Offset.Zero) }
+    fun moveDragBy(delta: Offset) {
+        val position = dragScreenPos + delta
+        if (position.x.isFinite() && position.y.isFinite()) dragScreenPos = position
+    }
+    val homeCanvasBounds = remember { mutableStateMapOf<Int, Rect>() }
+    var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var rootWidthPx by remember { mutableStateOf(1080f) }
 
     // Frameless transparent 3-word popup state (Remove · Uninstall · Relocate)
@@ -192,22 +202,48 @@ fun LauncherRootScreen(
         )
     }
 
-    // Edge-switching while holding a caught icon: drag to left/right edge to smoothly flip pages!
-    val edgeThresholdPx = with(density) { 54.dp.toPx() }
-    val isAtLeftEdge = isDraggingIcon && dragScreenPos.x < edgeThresholdPx && pagerState.currentPage > 1
-    val isAtRightEdge = isDraggingIcon && dragScreenPos.x > (rootWidthPx - edgeThresholdPx) && pagerState.currentPage in 1 until homePageCount
-    LaunchedEffect(isAtLeftEdge, isAtRightEdge, pagerState.currentPage) {
-        if (isAtLeftEdge) {
-            delay(420L)
-            val target = (pagerState.currentPage - 1).coerceAtLeast(1)
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            pagerState.animateScrollToPage(target, animationSpec = pageScrollSpec)
-        } else if (isAtRightEdge) {
-            delay(420L)
-            val target = (pagerState.currentPage + 1).coerceAtMost(homePageCount)
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            pagerState.animateScrollToPage(target, animationSpec = pageScrollSpec)
+    // A held edge turns one page. Return to the canvas before turning another.
+    val edgeWidth = with(density) { 48.dp.toPx() }
+    val edgeDragSlop = with(density) { 8.dp.toPx() }
+    val dragX = dragScreenPos.x - rootOrigin.x
+    val dragEdge = when {
+        !isDraggingIcon || (dragScreenPos - dragStartPos).getDistance() < edgeDragSlop -> 0
+        dragX < edgeWidth -> -1
+        dragX > rootWidthPx - edgeWidth -> 1
+        else -> 0
+    }
+    LaunchedEffect(dragEdge) {
+        if (dragEdge != 0) {
+            delay(300L)
+            val page = pagerState.currentPage
+            val target = page + dragEdge
+            if (target in 1..homePageCount) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                pagerState.scrollToPage(target)
+            }
         }
+    }
+
+    fun placementFor(bounds: Rect) = HomeIconPlacement(
+        bounds.width.roundToInt(), bounds.height.roundToInt(),
+        settings.iconWidthPx, settings.iconHeightPx, settings.gridColumns, settings.gridRows
+    )
+
+    fun pageItems(page: Int) = homeItemsByPage[page].orEmpty().filter { it.componentKey in appsByKey }
+
+    fun placeOnHome(page: Int, point: Offset, app: AppInfo?, item: WorkspaceItemEntity?): Boolean {
+        val bounds = homeCanvasBounds[page] ?: return false
+        val placement = placementFor(bounds)
+        val occupied = placement.resolve(pageItems(page)).filterKeys { it != item?.id }
+        val position = placement.fromCenter(point.x, point.y)
+        if (!placement.isFree(position, occupied.values)) {
+            Toast.makeText(rootContext, "That spot is occupied", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        val stored = placement.encode(position)
+        if (item != null) onMoveHomeItem(item, page, stored.x, stored.y)
+        else if (app != null) onPlaceAppOnHome(app, page, stored.x, stored.y)
+        return true
     }
 
     fun finishRootDrag(didDrag: Boolean) {
@@ -228,26 +264,11 @@ fun LauncherRootScreen(
             return
         }
 
-        // Dropped after dragging -> place at exact free pixel on CURRENT Home page (or Dock if dropped below canvas)
-        if (pagerState.currentPage in 1..homePageCount) {
-            val homeIdx = pagerState.currentPage - 1
-            val bounds = homeCanvasBounds
-            if (bounds.height > 10f && dropPos.y > bounds.bottom) {
-                if (draggedEnt != null) onMoveItemToDock(draggedEnt) else onPlaceAppInDock(draggedApp)
-            } else if (bounds.width > 10f && bounds.height > 10f) {
-                val slotW = (settings.iconWidthPx + 48).toFloat().coerceAtLeast(120f)
-                val slotH = (settings.iconHeightPx + 72).toFloat().coerceAtLeast(140f)
-                val maxW = (bounds.width - slotW).coerceAtLeast(1f)
-                val maxH = (bounds.height - slotH).coerceAtLeast(1f)
-                val localX = (dropPos.x - bounds.left - slotW / 2f).coerceIn(0f, maxW)
-                val localY = (dropPos.y - bounds.top - slotH / 2f).coerceIn(0f, maxH)
-                val encX = encodeFreeCoord(localX, maxW)
-                val encY = encodeFreeCoord(localY, maxH)
-                if (draggedEnt != null) {
-                    onMoveHomeItem(draggedEnt, homeIdx, encX, encY)
-                } else {
-                    onPlaceAppOnHome(draggedApp, homeIdx, encX, encY)
-                }
+        if (pagerState.currentPage in 1..homePageCount && !pagerState.isScrollInProgress) {
+            val homeIndex = pagerState.currentPage - 1
+            val bounds = homeCanvasBounds[homeIndex] ?: return
+            if (bounds.contains(dropPos)) {
+                placeOnHome(homeIndex, dropPos - bounds.topLeft, draggedApp, draggedEnt)
             }
         }
     }
@@ -279,6 +300,7 @@ fun LauncherRootScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { rootOrigin = it.positionInWindow() }
             .onSizeChanged { rootWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .launcherGestures(
                 fastControlPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
@@ -372,10 +394,11 @@ fun LauncherRootScreen(
             }
 
             // 3-Zone HorizontalPager with 2x faster 90 FPS GPU-accelerated transitions
-            // (Keep userScrollEnabled = true so toggling mid-gesture never cancels active icon drag!)
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 1,
+                userScrollEnabled = !isDraggingIcon,
+                // Keep the icon that owns the pointer gesture composed across page turns.
+                beyondViewportPageCount = if (isDraggingIcon) totalPages - 1 else 1,
                 flingBehavior = fastFlingBehavior,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -385,7 +408,7 @@ fun LauncherRootScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .applyPageTransition(settings.pageTransition) {
+                        .applyPageTransition(settings.pageTransition, isDraggingIcon) {
                             (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                         }
                 ) {
@@ -416,8 +439,7 @@ fun LauncherRootScreen(
                                 activeDragEntity = null
                                 activeDragApp = appToDrag
                                 dragScreenPos = startPos
-                                dragStartScreenPos = startPos
-                                dragMovedDistance = 0f
+                                dragStartPos = startPos
                             },
                             onUpdateRootDragFromEp = { delta ->
                                 dragScreenPos += delta
@@ -426,8 +448,23 @@ fun LauncherRootScreen(
                                 finishRootDrag(didDrag)
                             },
                             onBatchAddAppsToHome = { selectedApps ->
-                                onBatchAddAppsToHome(selectedApps, 0)
-                                scope.launch { pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec) }
+                                scope.launch {
+                                    pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
+                                    val bounds = homeCanvasBounds[0] ?: return@launch
+                                    val placement = placementFor(bounds)
+                                    val occupied = placement.resolve(pageItems(0)).values.toMutableList()
+                                    val additions = buildList {
+                                        for (app in selectedApps) {
+                                            val slot = placement.nearestFree(IntOffset.Zero, occupied) ?: break
+                                            occupied.add(slot)
+                                            add(app to placement.encode(slot))
+                                        }
+                                    }
+                                    onBatchAddAppsToHome(additions, 0)
+                                    if (additions.size < selectedApps.size) {
+                                        Toast.makeText(rootContext, "Some apps did not fit on this page", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             }
                         )
 
@@ -442,13 +479,9 @@ fun LauncherRootScreen(
                                 speed = speed,
                                 pendingDropApp = pendingDropApp,
                                 movingHomeItem = movingHomeItem,
-                                onDropOnCell = { cx, cy ->
-                                    pendingDropApp?.let { appToAdd ->
-                                        onPlaceAppOnHome(appToAdd, homeIdx, cx, cy)
+                                onDropOnCell = { point ->
+                                    if (placeOnHome(homeIdx, point, pendingDropApp, movingHomeItem)) {
                                         pendingDropApp = null
-                                    }
-                                    movingHomeItem?.let { itemToMove ->
-                                        onMoveHomeItem(itemToMove, homeIdx, cx, cy)
                                         movingHomeItem = null
                                     }
                                 },
@@ -476,13 +509,8 @@ fun LauncherRootScreen(
                                 activeDragEntityId = activeDragEntity?.id,
                                 isRootDragging = isDraggingIcon,
                                 onCanvasBoundsChanged = { bounds ->
-                                    if (bounds.width > 10f && bounds.height > 10f) {
-                                        homeCanvasBounds = Rect(
-                                            left = bounds.left.coerceIn(0f, 120f),
-                                            top = bounds.top,
-                                            right = bounds.left.coerceIn(0f, 120f) + bounds.width,
-                                            bottom = bounds.bottom
-                                        )
+                                    if (bounds.width > 0f && bounds.height > 0f) {
+                                        homeCanvasBounds[homeIdx] = bounds
                                     }
                                 },
                                 onStartRootDrag = { entity, app, startPos ->
@@ -491,11 +519,10 @@ fun LauncherRootScreen(
                                     activeDragEntity = entity
                                     activeDragApp = app
                                     dragScreenPos = startPos
-                                    dragStartScreenPos = startPos
-                                    dragMovedDistance = 0f
+                                    dragStartPos = startPos
                                 },
                                 onUpdateRootDrag = { delta ->
-                                    dragScreenPos += delta
+                                    moveDragBy(delta)
                                 },
                                 onEndRootDrag = { didDrag ->
                                     finishRootDrag(didDrag)
@@ -673,8 +700,50 @@ fun LauncherRootScreen(
             }
         )
 
+        if (movingHomeItem != null) {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                        .padding(bottom = 50.dp).fillMaxWidth().background(plate.smokedSurfaceHigh)
+                        .padding(horizontal = 14.dp, vertical = 6.dp).zIndex(2f),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Swipe pages, then tap an empty spot", color = Color.White, fontSize = 12.sp)
+                    Text("Cancel", color = plate.seed, fontSize = 12.sp,
+                        modifier = Modifier.clickable { movingHomeItem = null })
+                }
+            }
+
         // Floating Caught Icon Ghost (follows finger across pages & edges)
         activeDragApp?.let { dragged ->
+            val currentHomePage = pagerState.currentPage - 1
+            val currentPageItems = pageItems(currentHomePage)
+            val currentBounds = homeCanvasBounds[currentHomePage]
+            val dragPlacement = remember(currentBounds, settings.iconWidthPx, settings.iconHeightPx,
+                settings.gridColumns, settings.gridRows) { currentBounds?.let(::placementFor) }
+            val dragOccupied = remember(dragPlacement, currentPageItems, activeDragEntity?.id) {
+                dragPlacement?.resolve(currentPageItems)?.filterKeys { it != activeDragEntity?.id }?.values.orEmpty()
+            }
+
+            if (currentBounds != null && dragPlacement != null &&
+                currentBounds.contains(dragScreenPos) && !pagerState.isScrollInProgress
+            ) {
+                val position = dragPlacement.fromCenter(
+                    dragScreenPos.x - currentBounds.left, dragScreenPos.y - currentBounds.top
+                )
+                val canDrop = dragPlacement.isFree(position, dragOccupied)
+                val outline = if (canDrop) Color(0xFF69E6A4) else Color(0xFFFB7185)
+                val origin = currentBounds.topLeft - rootOrigin
+                Box(
+                    Modifier
+                        .zIndex(99f)
+                        .offset { IntOffset(origin.x.roundToInt() + position.x, origin.y.roundToInt() + position.y) }
+                        .size(
+                            with(density) { dragPlacement.slotWidth.toDp() },
+                            with(density) { dragPlacement.slotHeight.toDp() }
+                        )
+                        .border(2.dp, outline, RoundedCornerShape(12.dp))
+                )
+            }
             val cleanClassic = settings.homeStylePreset == HomeStylePreset.CLEAN_CLASSIC
             val squareSize = minOf(settings.iconWidthPx, settings.iconHeightPx)
             val halfW = (if (cleanClassic) squareSize else settings.iconWidthPx) / 2f
@@ -684,8 +753,8 @@ fun LauncherRootScreen(
                     .zIndex(100f)
                     .offset {
                         IntOffset(
-                            (dragScreenPos.x - halfW).roundToInt(),
-                            (dragScreenPos.y - halfH).roundToInt()
+                            (dragScreenPos.x - rootOrigin.x - halfW).roundToInt(),
+                            (dragScreenPos.y - rootOrigin.y - halfH).roundToInt()
                         )
                     }
                     .scale(1.14f)
@@ -782,8 +851,13 @@ fun LauncherRootScreen(
 
 private fun Modifier.applyPageTransition(
     effect: PageTransitionEffect,
+    isDraggingIcon: Boolean,
     offsetProvider: () -> Float
 ): Modifier = this.graphicsLayer {
+    // The source page still receives pointer events after an edge turn.
+    // Keep its coordinate transform invertible while it tracks the held icon.
+    if (isDraggingIcon) return@graphicsLayer
+
     val pageOffset = offsetProvider()
     val absOff = pageOffset.absoluteValue.coerceIn(0f, 1f)
     if (absOff >= 0.99f) {

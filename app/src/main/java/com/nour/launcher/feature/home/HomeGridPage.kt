@@ -48,11 +48,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -60,12 +61,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.AppInfo
 import com.nour.launcher.core.model.DockStyle
@@ -77,26 +76,6 @@ import com.nour.launcher.core.ui.LocalNourColorPlate
 import com.nour.launcher.core.ui.NourToggleKnob
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-
-internal const val FREE_COORD_OFFSET = 1000
-internal const val FREE_COORD_SCALE = 10_000f
-
-internal fun encodeFreeCoord(posPx: Float, maxRangePx: Float): Int {
-    val frac = (posPx / maxRangePx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-    return FREE_COORD_OFFSET + (frac * FREE_COORD_SCALE).roundToInt()
-}
-
-internal fun decodeFreeCoord(stored: Int, gridCount: Int, canvasPx: Float, itemPx: Float): Float {
-    val maxPos = (canvasPx - itemPx).coerceAtLeast(1f)
-    return if (stored >= FREE_COORD_OFFSET) {
-        ((stored - FREE_COORD_OFFSET) / FREE_COORD_SCALE).coerceIn(0f, 1f) * maxPos
-    } else {
-        val count = gridCount.coerceAtLeast(1)
-        val cellSize = canvasPx / count
-        val idx = stored.coerceIn(0, count - 1)
-        (idx * cellSize + (cellSize - itemPx) / 2f).coerceIn(0f, maxPos)
-    }
-}
 
 /**
  * Unrestricted Free-Placement Workspace Grid (All 3 Home Style Presets):
@@ -116,7 +95,7 @@ fun HomeGridPage(
     speed: NetworkSpeedSample,
     pendingDropApp: AppInfo?,
     movingHomeItem: WorkspaceItemEntity?,
-    onDropOnCell: (cellX: Int, cellY: Int) -> Unit,
+    onDropOnCell: (Offset) -> Unit,
     onDropInDock: () -> Unit,
     onStartMoveHomeItem: (WorkspaceItemEntity) -> Unit,
     onRemoveHomeItem: (WorkspaceItemEntity) -> Unit,
@@ -134,6 +113,7 @@ fun HomeGridPage(
     modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
+    val currentDropCallback by rememberUpdatedState(onDropOnCell)
     val isPlacing = pendingDropApp != null || movingHomeItem != null
 
     Column(
@@ -157,30 +137,37 @@ fun HomeGridPage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .onGloballyPositioned { coords -> onCanvasBoundsChanged(coords.boundsInWindow()) }
+                .onGloballyPositioned { coords ->
+                    onCanvasBoundsChanged(
+                        Rect(coords.positionInWindow(), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                    )
+                }
                 .then(
                     if (isPlacing && !isRootDragging) {
-                        Modifier.pointerInput(pendingDropApp, movingHomeItem, settings.iconWidthPx, settings.iconHeightPx) {
-                            detectTapGestures { tapOffset ->
-                                val itemW = (settings.iconWidthPx + 48).toFloat()
-                                val itemH = (settings.iconHeightPx + 72).toFloat()
-                                val maxW = (size.width - itemW).coerceAtLeast(1f)
-                                val maxH = (size.height - itemH).coerceAtLeast(1f)
-                                val encX = encodeFreeCoord((tapOffset.x - itemW / 2f).coerceIn(0f, maxW), maxW)
-                                val encY = encodeFreeCoord((tapOffset.y - itemH / 2f).coerceIn(0f, maxH), maxH)
-                                onDropOnCell(encX, encY)
-                            }
+                        Modifier.pointerInput(pendingDropApp, movingHomeItem) {
+                            detectTapGestures { currentDropCallback(it) }
                         }
                     } else Modifier
                 )
         ) {
             val density = LocalDensity.current
-            val canvasW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val canvasH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-            val slotW = (settings.iconWidthPx + 48).toFloat().coerceAtLeast(120f)
-            val slotH = (settings.iconHeightPx + 72).toFloat().coerceAtLeast(140f)
-            val slotWDp = with(density) { slotW.toDp() }
-            val slotHDp = with(density) { slotH.toDp() }
+            val placement = HomeIconPlacement(
+                constraints.maxWidth, constraints.maxHeight, settings.iconWidthPx,
+                settings.iconHeightPx, settings.gridColumns, settings.gridRows
+            )
+            val visibleItems = itemsOnPage.filter { it.componentKey in appsByKey }
+            val positions = remember(visibleItems, constraints, settings.iconWidthPx, settings.iconHeightPx,
+                settings.gridColumns, settings.gridRows) { placement.resolve(visibleItems) }
+            val slotWDp = with(density) { placement.slotWidth.toDp() }
+            val slotHDp = with(density) { placement.slotHeight.toDp() }
+
+            if (positions.size < visibleItems.size) {
+                Text(
+                    text = "Reduce icon size to show all apps on this page",
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f)
+                )
+            }
 
             // Faint Visual Reference Grid ONLY while dragging or placing (never locks/snaps icons!)
             if (isPlacing || isRootDragging) {
@@ -207,11 +194,10 @@ fun HomeGridPage(
             val curOnEndDrag by rememberUpdatedState(onEndRootDrag)
             val curIsPlacing by rememberUpdatedState(isPlacing)
 
-            itemsOnPage.forEach { entity ->
+            visibleItems.forEach { entity ->
+                val position = positions[entity.id] ?: return@forEach
                 val app = entity.componentKey?.let { appsByKey[it] } ?: return@forEach
                 key("free_item_${entity.id}") {
-                    val baseX = decodeFreeCoord(entity.cellX, settings.gridColumns, canvasW, slotW)
-                    val baseY = decodeFreeCoord(entity.cellY, settings.gridRows, canvasH, slotH)
                     var itemCoords by remember(entity.id) { mutableStateOf<LayoutCoordinates?>(null) }
                     val curEntity by rememberUpdatedState(entity)
                     val curApp by rememberUpdatedState(app)
@@ -220,13 +206,14 @@ fun HomeGridPage(
 
                     Column(
                         modifier = Modifier
-                            .offset { IntOffset(baseX.roundToInt(), baseY.roundToInt()) }
+                            .offset { position }
                             .size(width = slotWDp, height = slotHDp)
                             .onGloballyPositioned { itemCoords = it }
                             .alpha(if (isDraggingThis) 0f else 1f)
                             .pointerInput(entity.id) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
+                                    if (curIsPlacing) return@awaitEachGesture
                                     val downPos = down.position
                                     var movedBeforeHold = false
                                     var upBeforeHold = false
@@ -234,13 +221,15 @@ fun HomeGridPage(
 
                                     while (System.currentTimeMillis() < holdDeadline) {
                                         val remaining = (holdDeadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                                        val ev = withTimeoutOrNull(remaining) { awaitPointerEvent() } ?: break
+                                        val ev = withTimeoutOrNull(remaining) {
+                                            awaitPointerEvent(PointerEventPass.Final)
+                                        } ?: break
                                         val ch = ev.changes.firstOrNull { it.id == down.id }
                                         if (ch == null || !ch.pressed) {
                                             upBeforeHold = true
                                             break
                                         }
-                                        if ((ch.position - downPos).getDistance() > 24f) {
+                                        if (ch.isConsumed || (ch.position - downPos).getDistance() > viewConfiguration.touchSlop) {
                                             movedBeforeHold = true
                                             break
                                         }
@@ -252,21 +241,26 @@ fun HomeGridPage(
                                     }
                                     if (movedBeforeHold) return@awaitEachGesture
 
-                                    val startWinPos = curCoords?.localToWindow(downPos) ?: downPos
+                                    val startWinPos = curCoords?.takeIf { it.isAttached }
+                                        ?.localToWindow(downPos) ?: return@awaitEachGesture
+                                    if (!startWinPos.x.isFinite() || !startWinPos.y.isFinite()) return@awaitEachGesture
                                     android.util.Log.d("NourDrag", "START ${curApp.label} winPos=$startWinPos")
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     curOnStartDrag(curEntity, curApp, startWinPos)
 
-                                    var lastPos = downPos
+                                    var lastPos = startWinPos
                                     var totalDrag = 0f
                                     try {
                                         while (true) {
                                             val ev = awaitPointerEvent(PointerEventPass.Initial)
                                             val ch = ev.changes.firstOrNull { it.id == down.id }
                                             if (ch == null || !ch.pressed) break
-                                            val delta = ch.position - lastPos
-                                            lastPos = ch.position
+                                            val windowPos = curCoords?.takeIf { it.isAttached }
+                                                ?.localToWindow(ch.position) ?: break
                                             ch.consume()
+                                            if (!windowPos.x.isFinite() || !windowPos.y.isFinite()) continue
+                                            val delta = windowPos - lastPos
+                                            lastPos = windowPos
                                             totalDrag += delta.getDistance()
                                             curOnUpdateDrag(delta)
                                         }

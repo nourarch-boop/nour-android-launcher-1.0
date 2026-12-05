@@ -49,6 +49,9 @@ interface WorkspaceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: WorkspaceItemEntity): Long
 
+    @Insert
+    suspend fun insertAll(items: List<WorkspaceItemEntity>)
+
     @Query("UPDATE workspace_items SET cellX = :cellX, cellY = :cellY, pageIndex = :pageIndex WHERE id = :id")
     suspend fun moveItem(id: Long, pageIndex: Int, cellX: Int, cellY: Int)
 
