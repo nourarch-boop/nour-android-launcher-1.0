@@ -1,8 +1,12 @@
 package com.nour.launcher.feature.multicenter
 
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,7 +28,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -34,9 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +54,7 @@ import androidx.compose.ui.zIndex
 import com.nour.launcher.core.model.HomeStylePreset
 import com.nour.launcher.core.model.IconShape
 import com.nour.launcher.core.model.RecentAppCard
+import com.nour.launcher.core.system.MultiCenterPreviewService
 import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.core.ui.LocalNourColorPlate
 import kotlin.math.absoluteValue
@@ -75,6 +85,8 @@ fun MultiCenterOverlay(
         exit = fadeOut(),
         modifier = modifier.fillMaxSize()
     ) {
+        val previewsEnabled by MultiCenterPreviewService.enabled.collectAsState()
+        val context = LocalContext.current
         var overlayPullDownY by remember { mutableFloatStateOf(0f) }
 
         Column(
@@ -115,7 +127,13 @@ fun MultiCenterOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("MULTI CENTER", color = plate.seed, fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.4.sp)
-                Text("${recentApps.size} open", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !previewsEnabled) {
+                    TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) {
+                        Text("Enable app previews", color = plate.seed, fontSize = 12.sp)
+                    }
+                } else {
+                    Text("${recentApps.size} recent", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                }
             }
 
             if (recentApps.isEmpty()) {
@@ -201,66 +219,91 @@ fun MultiCenterOverlay(
                             )
                         }
 
-                        // Solid Opaque Standing Card with Depth Shadow (no bleed-through!)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(468.dp)
-                                .shadow(elevation = 24.dp, shape = RoundedCornerShape(32.dp), clip = false)
-                                .clip(RoundedCornerShape(32.dp))
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color(0xFF1A242B), Color(0xFF11181D), Color(0xFF0C1115))
+                        val preview = if (previewsEnabled) MultiCenterPreviewService.previewOf(card.packageName) else null
+                        if (preview != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(468.dp)
+                                    .shadow(24.dp, RoundedCornerShape(32.dp))
+                                    .clip(RoundedCornerShape(32.dp))
+                                    .background(Color(0xFF0C1115))
+                                    .border(1.2.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(32.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = remember(preview) { preview.asImageBitmap() },
+                                    contentDescription = "${card.label} app preview",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        } else {
+                            // Solid Opaque Standing Card with Depth Shadow (no bleed-through!)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(468.dp)
+                                    .shadow(elevation = 24.dp, shape = RoundedCornerShape(32.dp), clip = false)
+                                    .clip(RoundedCornerShape(32.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF1A242B), Color(0xFF11181D), Color(0xFF0C1115))
+                                        )
                                     )
-                                )
-                                .border(1.2.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(32.dp))
-                                .padding(22.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                // Accent top bar
-                                Box(
-                                    modifier = Modifier
-                                        .width(44.dp)
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(plate.seed)
-                                )
-                                FramelessAppIcon(
-                                    drawable = card.icon,
-                                    contentDescription = card.label,
-                                    widthPx = 160,
-                                    heightPx = 160,
-                                    iconShape = iconShape,
-                                    homeStyle = HomeStylePreset.CLEAN_CLASSIC,
-                                    accentColor = plate.seed
-                                )
-                                Text(card.label, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                                Text(card.packageName, color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (!card.notificationSnippet.isNullOrBlank()) {
+                                    .border(1.2.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(32.dp))
+                                    .padding(22.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    // Accent top bar
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(Color.White.copy(alpha = 0.09f))
-                                            .padding(12.dp)
-                                    ) {
-                                        Text(
-                                            text = card.notificationSnippet,
-                                            color = Color.White.copy(alpha = 0.9f),
-                                            fontSize = 12.sp,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                            .width(44.dp)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(plate.seed)
+                                    )
+                                    FramelessAppIcon(
+                                        drawable = card.icon,
+                                        contentDescription = card.label,
+                                        widthPx = 160,
+                                        heightPx = 160,
+                                        iconShape = iconShape,
+                                        homeStyle = HomeStylePreset.CLEAN_CLASSIC,
+                                        accentColor = plate.seed
+                                    )
+                                    Text(card.label, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                    if (previewsEnabled) {
+                                        Text("App preview unavailable", color = plate.onSmokedMuted, fontSize = 11.sp)
+                                    } else {
+                                        Text(card.packageName, color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (!card.notificationSnippet.isNullOrBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color.White.copy(alpha = 0.09f))
+                                                .padding(12.dp)
+                                        ) {
+                                            Text(
+                                                text = card.notificationSnippet,
+                                                color = Color.White.copy(alpha = 0.9f),
+                                                fontSize = 12.sp,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
+                                Text(
+                                    text = "Swipe up to close · Pull down for Desktop",
+                                    color = plate.seed.copy(alpha = 0.85f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
-                            Text(
-                                text = "Swipe up to close · Pull down for Desktop",
-                                color = plate.seed.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
                         }
                     }
                 }

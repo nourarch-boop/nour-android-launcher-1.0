@@ -34,6 +34,7 @@ import com.nour.launcher.core.model.RecentAppCard
 import com.nour.launcher.core.system.HardwareControlState
 import com.nour.launcher.core.system.LauncherAccessibilityService
 import com.nour.launcher.core.system.LauncherNotificationListener
+import com.nour.launcher.core.system.MultiCenterPreviewService
 import com.nour.launcher.core.system.NetworkSpeedStatusService
 import com.nour.launcher.core.system.PermissionChecklistItem
 import com.nour.launcher.core.ui.NourLauncherTheme
@@ -469,6 +470,7 @@ class LauncherActivity : ComponentActivity() {
 
     private fun cleanRamNow() {
         clearIconBitmapCache()
+        MultiCenterPreviewService.clearPreviews()
         ramRefreshTick++
 
         // The OEM Memory screen has system privileges to offer Boost.

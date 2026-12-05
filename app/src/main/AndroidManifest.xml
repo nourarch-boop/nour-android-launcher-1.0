@@ -64,6 +64,19 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <service
+            android:name=".core.system.MultiCenterPreviewService"
+            android:exported="true"
+            android:label="@string/app_preview_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/multi_center_preview_service" />
+        </service>
+
         <!-- Notification Listener for App Badges, Control Center Playback & Multi Center -->
         <service
             android:name=".core.system.LauncherNotificationListener"
