@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Nour Launcher</string>
     <string name="accessibility_service_label">Nour Launcher Gestures</string>
-    <string name="accessibility_service_description">Enables 3-finger pull-down screenshot, double-tap lock screen, and Control Center system shortcuts. This gesture service does not read app screens.</string>
+    <string name="accessibility_service_description">Enables 3-finger pull-down screenshot, double-tap lock screen, Control Center shortcuts, and the square button for Multi Center. This gesture service does not read app screens.</string>
     <string name="notification_listener_label">Nour Launcher Media &amp; Badges</string>
     <string name="app_preview_service_label">Nour Multi Center Previews</string>
     <string name="app_preview_service_description">Optional for Android 14 or later. Captures recent app screen images for Nour Multi Center. Images stay in memory on this device and are cleared when the service stops. Apps can block capture.</string>

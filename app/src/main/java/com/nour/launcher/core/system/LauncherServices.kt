@@ -1,13 +1,17 @@
 package com.nour.launcher.core.system
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.content.ComponentName
+import android.content.Intent
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
+import com.nour.launcher.LauncherActivity
 import com.nour.launcher.core.model.MediaPlaybackState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,13 +25,31 @@ import kotlinx.coroutines.flow.asStateFlow
  * Never reads or collects screen content.
  */
 class LauncherAccessibilityService : AccessibilityService() {
+    private var ignoreOverviewUntil = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val windowPackage = event.packageName?.toString()
+        val windowClass = event.className?.toString() ?: return
+        if (windowPackage !in overviewPackages ||
+            !(windowClass.endsWith(".RecentsActivity") || windowClass.endsWith(".OverviewActivity"))
+        ) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (now < ignoreOverviewUntil || getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return
+
+        ignoreOverviewUntil = now + 750L
+        startActivity(
+            Intent(this, LauncherActivity::class.java)
+                .setAction(ACTION_OPEN_MULTI_CENTER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        )
+    }
 
     override fun onInterrupt() = Unit
 
@@ -37,6 +59,8 @@ class LauncherAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        const val ACTION_OPEN_MULTI_CENTER = "com.nour.launcher.ACTION_OPEN_MULTI_CENTER"
+        private val overviewPackages = setOf("com.android.launcher3", "com.google.android.apps.nexuslauncher", "com.android.systemui")
         @Volatile private var instance: LauncherAccessibilityService? = null
 
         fun isConnected(): Boolean = instance != null
@@ -50,8 +74,12 @@ class LauncherAccessibilityService : AccessibilityService() {
         fun expandNotifications(): Boolean =
             instance?.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) == true
 
-        fun openSystemRecents(): Boolean =
-            instance?.performGlobalAction(GLOBAL_ACTION_RECENTS) == true
+        fun openSystemRecents(): Boolean {
+            val service = instance ?: return false
+            // Preserve the stock overview when an explicit system shortcut requests it.
+            service.ignoreOverviewUntil = SystemClock.elapsedRealtime() + 1_500L
+            return service.performGlobalAction(GLOBAL_ACTION_RECENTS)
+        }
     }
 }
 

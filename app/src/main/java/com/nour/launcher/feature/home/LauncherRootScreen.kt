@@ -2,8 +2,6 @@ package com.nour.launcher.feature.home
 
 import android.app.ActivityManager
 import android.appwidget.AppWidgetProviderInfo
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -124,6 +122,7 @@ fun LauncherRootScreen(
     widgetController: LauncherAppWidgetController,
     hwBridge: HardwareControlBridge,
     onLaunchApp: (AppInfo) -> Unit,
+    onUninstallApp: (AppInfo) -> Unit,
     onResumePackage: (String) -> Unit,
     onPlaceAppOnHome: (app: AppInfo, homePageIndex: Int, cellX: Int, cellY: Int) -> Unit,
     onBatchAddAppsToHome: (apps: List<AppInfo>, homePageIndex: Int) -> Unit,
@@ -751,13 +750,9 @@ fun LauncherRootScreen(
                         fontWeight = FontWeight.Bold,
                         style = shadowStyle,
                         modifier = Modifier.clickable {
-                            val pkg = targetApp.packageName
                             popupApp = null
                             popupEntity = null
-                            val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { rootContext.startActivity(intent) }
+                            onUninstallApp(targetApp)
                         }
                     )
                     Text(

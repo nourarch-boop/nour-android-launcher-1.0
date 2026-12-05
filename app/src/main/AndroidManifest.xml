@@ -5,6 +5,7 @@
     <!-- Core Launcher & Multi-Profile App Discovery -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <!-- Control Center, Network Speed & Monthly 1-30 Data Cycle -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

@@ -2,15 +2,18 @@ package com.nour.launcher
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -26,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.nour.launcher.core.data.WorkspaceContainer
 import com.nour.launcher.core.data.WorkspaceItemEntity
+import com.nour.launcher.core.model.AppInfo
 import com.nour.launcher.core.model.GestureAction
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.MonthlyDataUsage
@@ -86,6 +90,30 @@ class LauncherActivity : ComponentActivity() {
         pendingWidgetId = -1
     }
 
+    private val uninstallApp = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        when (result.resultCode) {
+            RESULT_OK -> lifecycleScope.launch { app.appRepository.loadInstalledApps() }
+            RESULT_FIRST_USER -> showUninstallUnavailable()
+        }
+    }
+
+    private fun requestUninstall(appInfo: AppInfo) {
+        val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", appInfo.packageName, null))
+            .putExtra(Intent.EXTRA_USER, appInfo.userHandle)
+            .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        try {
+            uninstallApp.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            showUninstallUnavailable()
+        } catch (_: SecurityException) {
+            showUninstallUnavailable()
+        }
+    }
+
+    private fun showUninstallUnavailable() {
+        Toast.makeText(this, "Android couldn't uninstall this app", Toast.LENGTH_SHORT).show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -95,6 +123,9 @@ class LauncherActivity : ComponentActivity() {
         lifecycleScope.launch {
             app.appRepository.loadInstalledApps()
             seedInitialHomeItemsIfEmpty()
+            if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER && !multiCenterVisible) {
+                openMultiCenter()
+            }
         }
         NetworkSpeedStatusService.start(this)
 
@@ -171,6 +202,7 @@ class LauncherActivity : ComponentActivity() {
                             widgetController = app.widgetController,
                             hwBridge = app.hardwareBridge,
                             onLaunchApp = { app.appRepository.launchApp(it) },
+                            onUninstallApp = ::requestUninstall,
                             onResumePackage = { app.appRepository.launchPackage(it) },
                             onPlaceAppOnHome = { appToAdd, homePageIdx, cx, cy ->
                                 lifecycleScope.launch {
@@ -374,6 +406,16 @@ class LauncherActivity : ComponentActivity() {
             multiCenterVisible = false
             hwState = app.hardwareBridge.readState()
             controlCenterVisible = true
+            return
+        }
+        if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER) {
+            showSettings = false
+            showPermissionsWizard = false
+            controlCenterVisible = false
+            searchVisible = false
+            drawerVisible = false
+            volumeHudVisible = false
+            openMultiCenter()
             return
         }
         // Pressing the phone's Home button dismisses all overlays and returns to the primary Home page
