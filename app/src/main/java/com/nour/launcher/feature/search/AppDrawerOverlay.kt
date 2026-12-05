@@ -47,7 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,6 +89,19 @@ fun AppDrawerOverlay(
     var query by remember(visible) { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    var searchFocused by remember { mutableStateOf(false) }
+    val dismissKeyboardOnScroll = remember(keyboard, focusManager) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y < 0f && searchFocused) {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     BackHandler(enabled = visible) {
         keyboard?.hide()
@@ -159,6 +178,7 @@ fun AppDrawerOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester)
+                        .onFocusChanged { searchFocused = it.isFocused }
                 )
                 IconButton(
                     onClick = {
@@ -177,7 +197,9 @@ fun AppDrawerOverlay(
                 contentPadding = PaddingValues(bottom = 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(dismissKeyboardOnScroll)
             ) {
                 // Section 1: Most Recently Used (shown when not typing a search query)
                 if (query.isBlank() && mostRecent.isNotEmpty()) {
