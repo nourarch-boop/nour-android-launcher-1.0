@@ -2,6 +2,10 @@ package com.nour.launcher.core.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.util.LruCache
@@ -9,6 +13,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -28,14 +33,24 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.nour.launcher.core.model.HomeStylePreset
 import com.nour.launcher.core.model.IconShape
+import kotlin.math.roundToInt
 
-/**
- * Adaptive Icon Renderer tailored per Home Style Preset:
- * - Option 1 (CLEAN_CLASSIC): True full-bleed iPhone-style squircle icons (renders AdaptiveIcon
- *   background + foreground scaled 1.5x to eliminate OEM circular cutouts, clipped to ~22.5% squircle).
- * - Option 2 (COLOR_PLATE_MINIMAL): Frameless foreground glyph tinted in the active Color Plate.
- * - Option 3 (GOOGLE_NATIVE_FRAMELESS): Frameless full-color foreground artwork (strips backing plate).
- */
+private val satinIconShape = GenericShape { size, _ ->
+    // A continuous corner meets each straight edge tangentially.
+    val w = size.width
+    val h = size.height
+    moveTo(w * 0.27f, 0f)
+    lineTo(w * 0.73f, 0f)
+    cubicTo(w * 0.94f, 0f, w, h * 0.06f, w, h * 0.27f)
+    lineTo(w, h * 0.73f)
+    cubicTo(w, h * 0.94f, w * 0.94f, h, w * 0.73f, h)
+    lineTo(w * 0.27f, h)
+    cubicTo(w * 0.06f, h, 0f, h * 0.94f, 0f, h * 0.73f)
+    lineTo(0f, h * 0.27f)
+    cubicTo(0f, h * 0.06f, w * 0.06f, 0f, w * 0.27f, 0f)
+    close()
+}
+
 @Composable
 fun FramelessAppIcon(
     drawable: Drawable?,
@@ -48,22 +63,25 @@ fun FramelessAppIcon(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val widthDp = with(density) { widthPx.toDp() }
-    val heightDp = with(density) { heightPx.toDp() }
+    val cleanClassic = homeStyle == HomeStylePreset.CLEAN_CLASSIC
+    val squareSize = minOf(widthPx, heightPx)
+    val renderWidth = if (cleanClassic) squareSize else widthPx
+    val renderHeight = if (cleanClassic) squareSize else heightPx
+    val widthDp = with(density) { renderWidth.toDp() }
+    val heightDp = with(density) { renderHeight.toDp() }
 
     val shape = remember(iconShape, homeStyle) {
         when {
-            homeStyle == HomeStylePreset.CLEAN_CLASSIC && iconShape == IconShape.ROUNDED_SQUARE ->
-                RoundedCornerShape(percent = 23)
+            cleanClassic -> satinIconShape
             iconShape == IconShape.ROUNDED_CIRCLE -> CircleShape
             else -> RoundedCornerShape(percent = 23)
         }
     }
 
-    val bitmap: ImageBitmap? = remember(drawable, widthPx, heightPx, homeStyle) {
+    val bitmap: ImageBitmap? = remember(drawable, renderWidth, renderHeight, homeStyle) {
         drawable?.cachedIcon(
-            w = widthPx.coerceIn(64, 256),
-            h = heightPx.coerceIn(64, 256),
+            w = renderWidth.coerceIn(64, 256),
+            h = renderHeight.coerceIn(64, 256),
             style = homeStyle
         )
     }
@@ -76,16 +94,10 @@ fun FramelessAppIcon(
         }
     }
 
-    val boxMod = if (homeStyle == HomeStylePreset.CLEAN_CLASSIC) {
-        modifier
-            .size(width = widthDp, height = heightDp)
-            .shadow(elevation = 6.dp, shape = shape, clip = false)
-            .clip(shape)
-    } else {
-        modifier
-            .size(width = widthDp, height = heightDp)
-            .clip(shape)
-    }
+    val boxMod = modifier
+        .size(width = widthDp, height = heightDp)
+        .then(if (cleanClassic && bitmap != null) Modifier.shadow(2.dp, shape, clip = false) else Modifier)
+        .clip(shape)
 
     Box(
         modifier = boxMod,
@@ -114,7 +126,7 @@ private data class IconBitmapKey(
     val drawable: Drawable,
     val width: Int,
     val height: Int,
-    val drawBackground: Boolean
+    val cleanClassic: Boolean
 )
 
 // Share rendered icons between the workspace, the drawer, and repeated drawer openings.
@@ -128,7 +140,7 @@ private fun Drawable.cachedIcon(w: Int, h: Int, style: HomeStylePreset): ImageBi
         drawable = this,
         width = w,
         height = h,
-        drawBackground = this is AdaptiveIconDrawable && style == HomeStylePreset.CLEAN_CLASSIC
+        cleanClassic = style == HomeStylePreset.CLEAN_CLASSIC
     )
     return iconBitmaps[key] ?: renderForStyle(w, h, style).also { iconBitmaps.put(key, it) }
 }
@@ -137,45 +149,54 @@ private fun Drawable.renderForStyle(w: Int, h: Int, style: HomeStylePreset): Ima
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bmp)
 
+    val cleanClassic = style == HomeStylePreset.CLEAN_CLASSIC
     if (this is AdaptiveIconDrawable) {
-        // Android AdaptiveIcon safe zone is 72/108 -> scale 1.5x around center to fill full iPhone squircle cleanly
+        // Draw unmasked adaptive layers at their normal viewport scale.
         val padW = (w * 0.25f).toInt()
         val padH = (h * 0.25f).toInt()
-        val left = -padW
-        val top = -padH
-        val right = w + padW
-        val bottom = h + padH
-
-        when (style) {
-            HomeStylePreset.CLEAN_CLASSIC -> {
-                // Full-bleed iPhone squircle: draw both background and foreground without OEM circle mask
-                background?.let { bg ->
-                    bg.setBounds(left, top, right, bottom)
-                    bg.draw(canvas)
-                }
-                foreground?.let { fg ->
-                    fg.setBounds(left, top, right, bottom)
-                    fg.draw(canvas)
-                }
-            }
-
-            HomeStylePreset.COLOR_PLATE_MINIMAL,
-            HomeStylePreset.GOOGLE_NATIVE_FRAMELESS -> {
-                // Frameless: render only foreground artwork on transparent background (no white/colored box)
-                val fg = foreground
-                if (fg != null) {
-                    fg.setBounds(left, top, right, bottom)
-                    fg.draw(canvas)
-                } else {
-                    setBounds(0, 0, w, h)
-                    draw(canvas)
-                }
-            }
+        val layerBounds = Rect(-padW, -padH, w + padW, h + padH)
+        if (cleanClassic) {
+            canvas.drawColor(0xFF283548.toInt())
+            background?.drawWithin(canvas, layerBounds)
+            canvas.applySatinLighting(w, h)
         }
+        val artwork = foreground
+        if (artwork != null) artwork.drawWithin(canvas, layerBounds)
+        else drawWithin(canvas, Rect(0, 0, w, h))
+    } else if (cleanClassic) {
+        canvas.drawColor(0xFF283548.toInt())
+        canvas.applySatinLighting(w, h)
+        val artWidth = intrinsicWidth.takeIf { it > 0 } ?: w
+        val artHeight = intrinsicHeight.takeIf { it > 0 } ?: h
+        val scale = 0.76f * minOf(w.toFloat() / artWidth, h.toFloat() / artHeight)
+        val width = (artWidth * scale).roundToInt().coerceAtLeast(1)
+        val height = (artHeight * scale).roundToInt().coerceAtLeast(1)
+        val left = (w - width) / 2
+        val top = (h - height) / 2
+        drawWithin(canvas, Rect(left, top, left + width, top + height))
     } else {
-        setBounds(0, 0, w, h)
-        draw(canvas)
+        drawWithin(canvas, Rect(0, 0, w, h))
     }
 
     return bmp.asImageBitmap()
+}
+
+private fun Drawable.drawWithin(canvas: AndroidCanvas, target: Rect) {
+    val previous = copyBounds()
+    try {
+        bounds = target
+        draw(canvas)
+    } finally {
+        bounds = previous
+    }
+}
+
+private fun AndroidCanvas.applySatinLighting(width: Int, height: Int) {
+    val paint = Paint().apply {
+        shader = LinearGradient(
+            0f, 0f, 0f, height.toFloat(),
+            0x18FFFFFF, 0x16000000, Shader.TileMode.CLAMP
+        )
+    }
+    drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
 }

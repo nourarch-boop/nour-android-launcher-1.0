@@ -182,23 +182,29 @@ fun SettingsScreen(
                         }
                     }
 
-                    // 3. Icon Shape (2 Cases — Frameless System-Wide)
                     item {
-                        SettingsCard("Icon Shape (Frameless · No Icon Backgrounds)") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                IconShape.entries.forEach { shape ->
-                                    SelectableRow(
-                                        title = shape.label,
-                                        selected = settings.iconShape == shape,
-                                        onClick = { onUpdateSettings { it.copy(iconShape = shape) } },
-                                        modifier = Modifier.weight(1f)
-                                    )
+                        SettingsCard("Icon Shape") {
+                            if (settings.homeStylePreset == HomeStylePreset.CLEAN_CLASSIC) {
+                                Text(
+                                    "Clean Classic uses a fixed rounded square. Its size follows the smaller icon dimension.",
+                                    color = Color.White,
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    IconShape.entries.forEach { shape ->
+                                        SelectableRow(
+                                            title = shape.label,
+                                            selected = settings.iconShape == shape,
+                                            onClick = { onUpdateSettings { it.copy(iconShape = shape) } },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // 4. Exact Icon Size (Pixels X * Y) via Nour Sketch Rotary Knobs!
                     item {
                         SettingsCard("Icon Size (Pixels X × Y) — Knob Control") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

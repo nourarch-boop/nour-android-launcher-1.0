@@ -72,6 +72,7 @@ import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.AppInfo
 import com.nour.launcher.core.model.GestureAction
 import com.nour.launcher.core.model.GestureTrigger
+import com.nour.launcher.core.model.HomeStylePreset
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.MediaPlaybackState
 import com.nour.launcher.core.model.MonthlyDataUsage
@@ -654,8 +655,10 @@ fun LauncherRootScreen(
 
         // Floating Caught Icon Ghost (follows finger across pages & edges)
         activeDragApp?.let { dragged ->
-            val halfW = settings.iconWidthPx / 2f
-            val halfH = settings.iconHeightPx / 2f
+            val cleanClassic = settings.homeStylePreset == HomeStylePreset.CLEAN_CLASSIC
+            val squareSize = minOf(settings.iconWidthPx, settings.iconHeightPx)
+            val halfW = (if (cleanClassic) squareSize else settings.iconWidthPx) / 2f
+            val halfH = (if (cleanClassic) squareSize else settings.iconHeightPx) / 2f
             Box(
                 modifier = Modifier
                     .zIndex(100f)
