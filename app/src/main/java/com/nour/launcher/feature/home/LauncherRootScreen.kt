@@ -285,7 +285,10 @@ fun LauncherRootScreen(
                 fastControlPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
                     settings.gestureBindings[GestureTrigger.TOP_RIGHT_SWIPE_DOWN] == GestureAction.OPEN_CONTROL_CENTER,
                 fastNotificationsPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
-                    settings.gestureBindings[GestureTrigger.TOP_LEFT_SWIPE_DOWN] == GestureAction.EXPAND_NOTIFICATIONS
+                    settings.gestureBindings[GestureTrigger.TOP_LEFT_SWIPE_DOWN] == GestureAction.EXPAND_NOTIFICATIONS,
+                fastMultiCenterSwipeEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
+                    pagerState.currentPage in 1..homePageCount &&
+                    settings.gestureBindings[GestureTrigger.SWIPE_UP] == GestureAction.OPEN_MULTI_CENTER
             ) { trigger ->
                 // Pulling down while Multi Center is open always returns straight back to Desktop
                 if (multiCenterVisible) {
@@ -506,11 +509,10 @@ fun LauncherRootScreen(
                 }
             }
 
-            // Workspace Page Indicator (00 · Home · EP) + Bottom Floating Line (0.5s hold -> Multi Center)
+            // Workspace page indicator and multitasking handle.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .bottomFloatingLineMultiCenterTrigger(onOpenMultiCenter)
                     .padding(bottom = 8.dp, top = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -582,6 +584,15 @@ fun LauncherRootScreen(
                     modifier = Modifier
                         .width(116.dp)
                         .height(5.dp)
+                        .bottomFloatingLineMultiCenterTrigger(
+                            enabled = !launcherGesturesBlocked && !multiCenterVisible,
+                            onOpenMultiCenter = onOpenMultiCenter
+                        )
+                        .clickable(
+                            enabled = !launcherGesturesBlocked && !multiCenterVisible,
+                            onClickLabel = "Open multitasking",
+                            onClick = onOpenMultiCenter
+                        )
                         .clip(RoundedCornerShape(50))
                         .background(Color.White.copy(alpha = 0.55f))
                 )

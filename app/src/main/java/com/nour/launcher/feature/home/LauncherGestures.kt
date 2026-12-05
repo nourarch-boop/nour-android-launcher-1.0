@@ -23,16 +23,18 @@ import kotlin.math.abs
 fun Modifier.launcherGestures(
     fastControlPullEnabled: Boolean,
     fastNotificationsPullEnabled: Boolean,
+    fastMultiCenterSwipeEnabled: Boolean,
     onTrigger: (GestureTrigger) -> Unit
 ): Modifier {
     val trigger by rememberUpdatedState(onTrigger)
     val canPullControl by rememberUpdatedState(fastControlPullEnabled)
     val canPullNotifications by rememberUpdatedState(fastNotificationsPullEnabled)
+    val canOpenMultiCenter by rememberUpdatedState(fastMultiCenterSwipeEnabled)
 
     return pointerInput(Unit) {
         var lastTapTime = 0L
         val swipeThresholdPx = 110f
-        val fastPullThresholdPx = maxOf(24.dp.toPx(), viewConfiguration.touchSlop * 2)
+        val fastSwipeThresholdPx = maxOf(24.dp.toPx(), viewConfiguration.touchSlop * 2)
 
         awaitEachGesture {
             val firstDown = awaitFirstDown(requireUnconsumed = false)
@@ -43,6 +45,7 @@ fun Modifier.launcherGestures(
             var maxDx = 0f
             var fired = false
             var consumedByChild = false
+            val startedOnHome = canOpenMultiCenter
             val fastPullTrigger = when {
                 canPullNotifications && startX < size.width * 0.38f -> GestureTrigger.TOP_LEFT_SWIPE_DOWN
                 canPullControl && startX > size.width * 0.62f -> GestureTrigger.TOP_RIGHT_SWIPE_DOWN
@@ -66,16 +69,22 @@ fun Modifier.launcherGestures(
                     GestureTrigger.TOP_RIGHT_SWIPE_DOWN -> canPullControl
                     else -> false
                 }
-                if (fastPullTrigger != null && fastPullStillEnabled && singlePointer &&
-                    !consumedByChild && pointer?.pressed == true
-                ) {
+                if (singlePointer && !consumedByChild && pointer?.pressed == true) {
                     val dx = pointer.position.x - startX
                     val dy = pointer.position.y - startY
-                    if (dy >= fastPullThresholdPx && dy > maxOf(abs(dx), abs(maxDx)) * 1.3f) {
+                    val verticalSwipe = abs(dy) >= fastSwipeThresholdPx &&
+                        abs(dy) > maxOf(abs(dx), abs(maxDx)) * 1.3f
+                    val fastTrigger = when {
+                        !verticalSwipe -> null
+                        dy > 0 && fastPullStillEnabled -> fastPullTrigger
+                        dy < 0 && startedOnHome && canOpenMultiCenter -> GestureTrigger.SWIPE_UP
+                        else -> null
+                    }
+                    if (fastTrigger != null) {
                         ownsPull = true
                         fired = true
                         pointer.consume()
-                        trigger(fastPullTrigger)
+                        trigger(fastTrigger)
                         continue
                     }
                 }
@@ -130,36 +139,29 @@ fun Modifier.launcherGestures(
     }
 }
 
-/**
- * Bottom Floating Line Pull-Up & Hold 0.5s Gesture -> Opens Multi Center.
- */
+/** Opens multitasking on an upward swipe starting on the bottom handle. */
+@Composable
 fun Modifier.bottomFloatingLineMultiCenterTrigger(
+    enabled: Boolean,
     onOpenMultiCenter: () -> Unit
-): Modifier = this.pointerInput(onOpenMultiCenter) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        val startY = down.position.y
-        var holdTriggered = false
-        var pulledUpEnough = false
-        var holdStartMs = 0L
-
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull() ?: break
-            if (!change.pressed) break
-
-            val dy = change.position.y - startY
-            if (dy < -42f) {
-                if (!pulledUpEnough) {
-                    pulledUpEnough = true
-                    holdStartMs = System.currentTimeMillis()
-                } else if (!holdTriggered && System.currentTimeMillis() - holdStartMs >= 500L) {
-                    holdTriggered = true
-                    change.consume()
-                    onOpenMultiCenter()
+): Modifier {
+    val openMultiCenter by rememberUpdatedState(onOpenMultiCenter)
+    return pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        val threshold = maxOf(24.dp.toPx(), viewConfiguration.touchSlop * 2)
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var triggered = false
+            while (true) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                if (change.isConsumed && !triggered) break
+                val offset = change.position - down.position
+                if (!triggered && -offset.y >= threshold && -offset.y > abs(offset.x) * 1.3f) {
+                    triggered = true
+                    openMultiCenter()
                 }
-            } else {
-                pulledUpEnough = false
+                if (triggered) change.consume()
             }
         }
     }
