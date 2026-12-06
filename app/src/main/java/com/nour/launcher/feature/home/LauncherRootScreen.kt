@@ -193,6 +193,7 @@ internal fun LauncherRootScreen(
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var resizingWidget by remember { mutableStateOf(false) }
     var activeWidgetDrag by remember { mutableStateOf<WidgetDrag?>(null) }
+    var searchDragActive by remember { mutableStateOf(false) }
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
     var activeDragEntity by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var dragScreenPos by remember { mutableStateOf(Offset.Zero) }
@@ -390,37 +391,49 @@ internal fun LauncherRootScreen(
         return true
     }
 
-    fun finishRootDrag(didDrag: Boolean?) {
+    fun startRootDrag(entity: WorkspaceItemEntity?, app: AppInfo, start: Offset) {
+        popupApp = null
+        popupEntity = null
+        activeDragEntity = entity
+        activeDragApp = app
+        dragScreenPos = start
+        dragStartPos = start
+    }
+
+    fun chooseHomeSpot(app: AppInfo) {
+        movingHomeItem = null
+        pendingDropApp = app
+        if (pagerState.currentPage !in 1..homePageCount) {
+            scope.launch { pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec) }
+        }
+    }
+
+    fun finishRootDrag(didDrag: Boolean?, allowDock: Boolean = true): Boolean {
         val draggedApp = activeDragApp
         val draggedEnt = activeDragEntity
         val dropPos = dragScreenPos
         activeDragApp = null
         activeDragEntity = null
 
-        if (draggedApp == null || didDrag == null) return
-
-        android.util.Log.d("NourDrag", "FINISH didDrag=$didDrag app=${draggedApp.label} page=${pagerState.currentPage} dropPos=$dropPos bounds=$homeCanvasBounds")
+        if (draggedApp == null || didDrag == null) return false
         if (!didDrag) {
-            // Held 0.5s & released without dragging -> show transparent 3-word popup (Remove / Uninstall / Relocate)
             popupApp = draggedApp
             popupEntity = draggedEnt
             popupPos = dropPos
-            return
+            return false
         }
 
-        if (dockBounds.contains(dropPos)) {
+        if (allowDock && dockBounds.contains(dropPos)) {
             if (draggedEnt != null) onMoveItemToDock(draggedEnt) else onPlaceAppInDock(draggedApp)
-            return
+            return true
         }
 
-        if (pagerState.currentPage in 1..homePageCount && !pagerState.isScrollInProgress) {
-            val homeIndex = pagerState.currentPage - 1
-            val bounds = homeCanvasBounds[homeIndex] ?: return
-            if (bounds.contains(dropPos)) {
-                placeOnHome(homeIndex, dropPos - bounds.topLeft, draggedApp, draggedEnt)
-            }
-        }
+        if (pagerState.currentPage !in 1..homePageCount || pagerState.isScrollInProgress) return false
+        val homeIndex = pagerState.currentPage - 1
+        val bounds = homeCanvasBounds[homeIndex] ?: return false
+        return bounds.contains(dropPos) && placeOnHome(homeIndex, dropPos - bounds.topLeft, draggedApp, draggedEnt)
     }
+
     val fastFlingBehavior = PagerDefaults.flingBehavior(
         state = pagerState,
         pagerSnapDistance = PagerSnapDistance.atMost(1),
@@ -439,6 +452,7 @@ internal fun LauncherRootScreen(
             popupEntity = null
             activeDragApp = null
             activeDragEntity = null
+            searchDragActive = false
             widgetPickerPage = null
             activeWidgetDrag = null
             pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
@@ -594,14 +608,7 @@ internal fun LauncherRootScreen(
                                 pendingDropApp = appToAdd
                                 scope.launch { pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec) }
                             },
-                            onStartRootDragFromEp = { appToDrag, startPos ->
-                                popupApp = null
-                                popupEntity = null
-                                activeDragEntity = null
-                                activeDragApp = appToDrag
-                                dragScreenPos = startPos
-                                dragStartPos = startPos
-                            },
+                            onStartRootDragFromEp = { app, position -> startRootDrag(null, app, position) },
                             onUpdateRootDragFromEp = { position ->
                                 dragScreenPos = position
                             },
@@ -662,14 +669,7 @@ internal fun LauncherRootScreen(
                                         homeCanvasBounds[homeIdx] = bounds
                                     }
                                 },
-                                onStartRootDrag = { entity, app, startPos ->
-                                    popupApp = null
-                                    popupEntity = null
-                                    activeDragEntity = entity
-                                    activeDragApp = app
-                                    dragScreenPos = startPos
-                                    dragStartPos = startPos
-                                },
+                                onStartRootDrag = ::startRootDrag,
                                 onUpdateRootDrag = { delta ->
                                     moveDragBy(delta)
                                 },
@@ -689,7 +689,7 @@ internal fun LauncherRootScreen(
                 appsByKey = appsByKey,
                 settings = settings,
                 isPlacing = pendingDropApp != null || movingHomeItem != null,
-                isDropTarget = isDraggingIcon && dockBounds.contains(dragScreenPos),
+                isDropTarget = isDraggingIcon && !searchDragActive && dockBounds.contains(dragScreenPos),
                 onBoundsChanged = { dockBounds = it },
                 onPlacePending = {
                     pendingDropApp?.let(onPlaceAppInDock)
@@ -851,11 +851,25 @@ internal fun LauncherRootScreen(
             searchIndex = searchIndex,
             settings = settings,
             onLaunchApp = onLaunchApp,
-            onDragAppToHome = { appToAdd ->
-                movingHomeItem = null
-                pendingDropApp = appToAdd
+            dragging = searchDragActive,
+            onAddToHome = ::chooseHomeSpot,
+            onStartDrag = { app, position ->
+                searchDragActive = true
+                startRootDrag(null, app, position)
                 if (pagerState.currentPage !in 1..homePageCount) {
-                    scope.launch { pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec) }
+                    scope.launch { pagerState.scrollToPage(1) }
+                }
+            },
+            onMoveDrag = { dragScreenPos = it },
+            onEndDrag = { didDrag ->
+                val app = activeDragApp
+                val placed = finishRootDrag(didDrag?.takeIf { it }, allowDock = false)
+                searchDragActive = false
+                if (placed) {
+                    onDismissSearch()
+                } else if (didDrag == false && app != null) {
+                    chooseHomeSpot(app)
+                    onDismissSearch()
                 }
             },
             onDismiss = onDismissSearch

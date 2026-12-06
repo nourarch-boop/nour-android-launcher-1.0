@@ -1,16 +1,7 @@
 package com.nour.launcher.feature.endpage
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,7 +37,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +50,7 @@ import com.nour.launcher.core.model.AppFunctionalCategory
 import com.nour.launcher.core.model.AppInfo
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.ui.FramelessAppIcon
+import com.nour.launcher.feature.home.workspaceAppDrag
 import com.nour.launcher.core.ui.LocalNourColorPlate
 
 /**
@@ -192,7 +183,7 @@ fun EndPageEP(
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(if (isSelected) plate.seed.copy(alpha = 0.22f) else plate.smokedSurface.copy(alpha = settings.podGlassOpacity))
                                 .border(1.dp, if (isSelected) plate.seed else plate.cardBorder, RoundedCornerShape(18.dp))
-                                .endPageAppDrag(
+                                .workspaceAppDrag(
                                     app = app,
                                     onTap = { if (multiSelectMode) toggleSelect(app) else onLaunchApp(app) },
                                     onStart = startDrag,
@@ -273,7 +264,7 @@ fun EndPageEP(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .fillMaxSize()
-                                                    .endPageAppDrag(
+                                                    .workspaceAppDrag(
                                                         app = app,
                                                         onTap = {
                                                             app?.let {
@@ -315,7 +306,7 @@ fun EndPageEP(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxSize()
-                                                .endPageAppDrag(
+                                                .workspaceAppDrag(
                                                     app = app3,
                                                     onTap = {
                                                         app3?.let {
@@ -432,7 +423,7 @@ fun EndPageEP(
                         Box(contentAlignment = Alignment.TopEnd) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.endPageAppDrag(
+                                modifier = Modifier.workspaceAppDrag(
                                     app = app,
                                     onTap = {
                                         if (multiSelectMode) {
@@ -520,70 +511,6 @@ fun EndPageEP(
             }
         }
     }
-}
-
-@Composable
-private fun Modifier.endPageAppDrag(
-    app: AppInfo?,
-    onTap: () -> Unit,
-    onStart: (AppInfo, Offset) -> Unit,
-    onMove: (Offset) -> Unit,
-    onEnd: (Boolean?) -> Unit,
-    onHoldWithoutMove: (() -> Unit)? = null
-): Modifier {
-    if (app == null) return this
-
-    val haptic = LocalHapticFeedback.current
-    var coordinates by remember(app.key) { mutableStateOf<LayoutCoordinates?>(null) }
-    val appState by rememberUpdatedState(app)
-    val start by rememberUpdatedState(onStart)
-    val move by rememberUpdatedState(onMove)
-    val end by rememberUpdatedState(onEnd)
-    val holdWithoutMove by rememberUpdatedState(onHoldWithoutMove)
-
-    return onGloballyPositioned { coordinates = it }
-        .pointerInput(app.key) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                val startPosition = coordinates?.takeIf { it.isAttached }?.localToWindow(held.position)
-                    ?: return@awaitEachGesture
-                if (!startPosition.x.isFinite() || !startPosition.y.isFinite()) return@awaitEachGesture
-
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                start(appState, startPosition)
-                var furthestDistance = 0f
-                var released = false
-                try {
-                    while (true) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes
-                            .firstOrNull { it.id == down.id } ?: break
-                        val position = coordinates?.takeIf { it.isAttached }?.localToWindow(change.position)
-                        if (position != null && position.x.isFinite() && position.y.isFinite()) {
-                            // The source tile moves with the pager. Report the actual finger position.
-                            move(position)
-                            furthestDistance = maxOf(furthestDistance, (position - startPosition).getDistance())
-                        }
-                        val cancelled = change.isConsumed
-                        change.consume()
-                        if (!change.pressed) {
-                            released = !cancelled
-                            break
-                        }
-                    }
-                } finally {
-                    val dragged = furthestDistance > viewConfiguration.touchSlop
-                    val placeAfterHold = holdWithoutMove
-                    if (released && !dragged && placeAfterHold != null) {
-                        end(null)
-                        placeAfterHold()
-                    } else {
-                        end(if (released) dragged else null)
-                    }
-                }
-            }
-        }
-        .clickable(onClick = onTap)
 }
 
 @Composable

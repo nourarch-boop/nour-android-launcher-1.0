@@ -5,11 +5,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -42,10 +40,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -55,6 +56,7 @@ import com.nour.launcher.core.model.AppInfo
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.core.ui.LocalNourColorPlate
+import com.nour.launcher.feature.home.workspaceAppDrag
 
 /**
  * Swipe-Down Universal Search Overlay:
@@ -62,14 +64,17 @@ import com.nour.launcher.core.ui.LocalNourColorPlate
  * - Ranked name, initial, and category matches across installed apps
  * - Press Enter/Search on keyboard to launch the top result immediately
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UniversalSearchOverlay(
     visible: Boolean,
     searchIndex: LauncherAppSearchIndex,
     settings: LauncherSettingsState,
     onLaunchApp: (AppInfo) -> Unit,
-    onDragAppToHome: (AppInfo) -> Unit,
+    dragging: Boolean,
+    onAddToHome: (AppInfo) -> Unit,
+    onStartDrag: (AppInfo, Offset) -> Unit,
+    onMoveDrag: (Offset) -> Unit,
+    onEndDrag: (Boolean?) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -77,9 +82,16 @@ internal fun UniversalSearchOverlay(
     var query by remember(visible) { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val iconPixels = with(LocalDensity.current) { 38.dp.roundToPx() }
     val dismissSearch = {
         keyboard?.hide()
         onDismiss()
+    }
+
+    fun addToHome(app: AppInfo) {
+        dismissSearch()
+        onAddToHome(app)
     }
 
     BackHandler(enabled = visible, onBack = dismissSearch)
@@ -88,14 +100,15 @@ internal fun UniversalSearchOverlay(
         visible = visible,
         enter = EnterTransition.None,
         exit = fadeOut(tween(80)),
-        modifier = modifier.fillMaxSize()
+        // Keep the result under the pointer mounted until the drop is resolved.
+        modifier = modifier.fillMaxSize().alpha(if (dragging) 0f else 1f)
     ) {
         val results = remember(query, searchIndex) {
             if (query.isBlank()) searchIndex.apps.take(12) else searchIndex.search(query)
         }
         val listState = rememberLazyListState()
-        LaunchedEffect(visible) {
-            if (visible) {
+        LaunchedEffect(visible, dragging) {
+            if (visible && !dragging) {
                 focusRequester.requestFocus()
                 keyboard?.show()
             }
@@ -146,7 +159,7 @@ internal fun UniversalSearchOverlay(
                     .clickable(enabled = false) {}
             )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
 
             LazyColumn(
                 state = listState,
@@ -154,7 +167,7 @@ internal fun UniversalSearchOverlay(
                     .fillMaxWidth()
                     .weight(1f),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                userScrollEnabled = !dragging
             ) {
                 if (results.isEmpty() && query.isNotBlank()) {
                     item {
@@ -165,28 +178,29 @@ internal fun UniversalSearchOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(plate.smokedSurface)
-                            .border(1.dp, plate.cardBorder, RoundedCornerShape(18.dp))
-                            .combinedClickable(
-                                onClick = {
+                            .workspaceAppDrag(
+                                app = app,
+                                onTap = {
                                     dismissSearch()
                                     onLaunchApp(app)
                                 },
-                                onLongClick = {
-                                    dismissSearch()
-                                    onDragAppToHome(app)
-                                }
+                                onStart = { result, position ->
+                                    focusManager.clearFocus(force = true)
+                                    keyboard?.hide()
+                                    onStartDrag(result, position)
+                                },
+                                onMove = onMoveDrag,
+                                onEnd = onEndDrag
                             )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         FramelessAppIcon(
                             drawable = app.icon,
                             contentDescription = app.label,
-                            widthPx = 104,
-                            heightPx = 104,
+                            widthPx = iconPixels,
+                            heightPx = iconPixels,
                             iconShape = settings.iconShape,
                             homeStyle = settings.homeStylePreset,
                             accentColor = plate.seed
@@ -195,20 +209,9 @@ internal fun UniversalSearchOverlay(
                             Text(app.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Text(app.category.displayName, color = plate.onSmokedMuted, fontSize = 11.sp)
                         }
-                        Text(
-                            text = "+ Home",
-                            color = plate.seed,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(plate.seed.copy(alpha = 0.14f))
-                                .clickable {
-                                    dismissSearch()
-                                    onDragAppToHome(app)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        IconButton(onClick = { addToHome(app) }) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add ${app.label} to Home", tint = plate.seed)
+                        }
                     }
                 }
             }
