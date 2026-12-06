@@ -8,15 +8,22 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.os.Handler
+import android.os.Looper
 import android.os.UserHandle
 import android.os.UserManager
 import com.nour.launcher.core.model.AppFunctionalCategory
 import com.nour.launcher.core.model.AppInfo
 import com.nour.launcher.core.model.RecentAppCard
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -27,30 +34,76 @@ class AppRepository(private val context: Context) {
 
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val userManager = context.getSystemService(UserManager::class.java)
+    private val catalogScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val catalogLock = Mutex()
     private val _apps = MutableStateFlow<List<AppInfo>>(emptyList())
     val apps: StateFlow<List<AppInfo>> = _apps.asStateFlow()
 
-    suspend fun loadInstalledApps() = withContext(Dispatchers.IO) {
-        val profiles = userManager?.userProfiles.orEmpty()
-        val result = mutableListOf<AppInfo>()
-        for (profile in profiles) {
-            val activities = launcherApps?.getActivityList(null, profile).orEmpty()
-            for (act in activities) {
-                if (act.applicationInfo.packageName == context.packageName) continue
-                val icon = runCatching { act.getIcon(0) }.getOrNull()
-                val category = classifyApp(act.applicationInfo, act.label.toString())
-                result += AppInfo(
-                    packageName = act.applicationInfo.packageName,
-                    className = act.componentName.className,
-                    label = act.label.toString(),
-                    category = category,
-                    userHandle = profile,
-                    icon = icon,
-                    firstInstallTime = act.firstInstallTime
-                )
+    init {
+        // The repository lives for the process, including while a store is in the foreground.
+        launcherApps?.registerCallback(object : LauncherApps.Callback() {
+            override fun onPackageAdded(packageName: String, user: UserHandle) =
+                updatePackages(setOf(packageName), user)
+
+            override fun onPackageChanged(packageName: String, user: UserHandle) =
+                updatePackages(setOf(packageName), user)
+
+            override fun onPackageRemoved(packageName: String, user: UserHandle) =
+                updatePackages(setOf(packageName), user, available = false)
+
+            override fun onPackagesAvailable(packageNames: Array<String>, user: UserHandle, replacing: Boolean) =
+                updatePackages(packageNames.toSet(), user)
+
+            override fun onPackagesUnavailable(packageNames: Array<String>, user: UserHandle, replacing: Boolean) {
+                if (!replacing) updatePackages(packageNames.toSet(), user, available = false)
+            }
+        }, Handler(Looper.getMainLooper()))
+    }
+
+    suspend fun loadInstalledApps() = catalogLock.withLock {
+        val installed = withContext(Dispatchers.IO) {
+            userManager?.userProfiles.orEmpty().flatMap { loadActivities(null, it) }
+        }
+        _apps.value = installed.sortedBy { it.label.lowercase() }
+    }
+
+    private fun updatePackages(packages: Set<String>, user: UserHandle, available: Boolean = true) {
+        if (packages.isEmpty()) return
+        catalogScope.launch {
+            catalogLock.withLock {
+                val updated = if (available) {
+                    withContext(Dispatchers.IO) { packages.flatMap { loadActivities(it, user) } }
+                } else {
+                    emptyList()
+                }
+                val unchanged = _apps.value.filterNot { it.userHandle == user && it.packageName in packages }
+                _apps.value = (unchanged + updated).sortedBy { it.label.lowercase() }
             }
         }
-        _apps.value = result.sortedBy { it.label.lowercase() }
+    }
+
+    private fun loadActivities(packageName: String?, profile: UserHandle): List<AppInfo> {
+        val activities = try {
+            launcherApps?.getActivityList(packageName, profile).orEmpty()
+        } catch (_: SecurityException) {
+            // A work profile can become unavailable while the package event is in flight.
+            emptyList()
+        }
+        return activities.mapNotNull { activity ->
+            val info = activity.applicationInfo
+            if (info.packageName == context.packageName) return@mapNotNull null
+
+            val label = activity.label.toString()
+            AppInfo(
+                packageName = info.packageName,
+                className = activity.componentName.className,
+                label = label,
+                category = classifyApp(info, label),
+                userHandle = profile,
+                icon = runCatching { activity.getIcon(0) }.getOrNull(),
+                firstInstallTime = activity.firstInstallTime
+            )
+        }
     }
 
     fun launchApp(app: AppInfo) {
