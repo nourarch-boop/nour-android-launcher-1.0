@@ -2,12 +2,14 @@ package com.nour.launcher.feature.search
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -48,10 +51,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -224,9 +231,7 @@ internal fun UniversalSearchOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Person, contentDescription = null, tint = plate.onSmokedMuted)
-                            }
+                            ContactAvatar(contact.thumbnailUri, contactSearch)
                             Text(
                                 contact.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -288,6 +293,27 @@ internal fun UniversalSearchOverlay(
     }
 }
 
+
+@Composable
+private fun ContactAvatar(thumbnailUri: Uri?, contactSearch: LauncherContactSearch) {
+    val plate = LocalNourColorPlate.current
+    var photo by remember(thumbnailUri) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(thumbnailUri, contactSearch) {
+        if (thumbnailUri != null) photo = contactSearch.loadPhoto(thumbnailUri)?.asImageBitmap()
+    }
+
+    Box(
+        Modifier.size(38.dp).clip(CircleShape).background(plate.smokedSurface),
+        contentAlignment = Alignment.Center
+    ) {
+        val image = photo
+        if (image != null) {
+            Image(image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            Icon(Icons.Rounded.Person, contentDescription = null, tint = plate.onSmokedMuted)
+        }
+    }
+}
 
 @Composable
 private fun SearchSectionLabel(title: String) {
