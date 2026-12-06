@@ -129,6 +129,8 @@ internal fun LauncherRootScreen(
     mediaState: MediaPlaybackState,
     recentApps: List<RecentAppCard>,
     controlCenterVisible: Boolean,
+    screenRecording: Boolean,
+    onToggleScreenRecording: () -> Unit,
     searchVisible: Boolean,
     drawerVisible: Boolean,
     volumeHudVisible: Boolean,
@@ -850,6 +852,8 @@ internal fun LauncherRootScreen(
         // Control Center Drop-Down Overlay (Concept C + Concept A Playback)
         ControlCenterOverlay(
             visible = controlCenterVisible,
+            screenRecording = screenRecording,
+            onToggleScreenRecording = onToggleScreenRecording,
             hwState = hwState,
             mediaState = mediaState,
             bridge = hwBridge,

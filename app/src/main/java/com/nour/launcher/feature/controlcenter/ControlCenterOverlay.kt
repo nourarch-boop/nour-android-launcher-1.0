@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nour.launcher.R
 import com.nour.launcher.core.model.MediaPlaybackState
 import com.nour.launcher.core.system.HardwareControlBridge
 import com.nour.launcher.core.system.HardwareControlState
@@ -65,6 +68,8 @@ import kotlin.math.roundToInt
 @Composable
 fun ControlCenterOverlay(
     visible: Boolean,
+    screenRecording: Boolean,
+    onToggleScreenRecording: () -> Unit,
     hwState: HardwareControlState,
     mediaState: MediaPlaybackState,
     bridge: HardwareControlBridge,
@@ -222,13 +227,38 @@ fun ControlCenterOverlay(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    KnobStatusPill(
-                        title = "Location",
-                        subtitle = if (hwState.locationEnabled) "On" else "Off",
-                        checked = hwState.locationEnabled,
-                        onToggle = bridge::openLocationSettings,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KnobStatusPill(
+                            title = "Location",
+                            subtitle = if (hwState.locationEnabled) "On" else "Off",
+                            checked = hwState.locationEnabled,
+                            onToggle = bridge::openLocationSettings,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            modifier = Modifier.weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, plate.cardBorder, RoundedCornerShape(50))
+                                .clickable(role = Role.Button, onClick = onToggleScreenRecording)
+                                .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val recordColor = if (screenRecording) Color(0xFFFB7185) else Color.White
+                            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                Icon(painterResource(R.drawable.ic_screen_record), null, tint = recordColor)
+                            }
+                            Column {
+                                Text("Screen Record", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (screenRecording) "Recording · Tap to stop" else "Tap to start",
+                                    color = if (screenRecording) recordColor else plate.onSmokedMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 3. Bottom Section: Concept A Playback Pill + Rainbow Color Plate Badge

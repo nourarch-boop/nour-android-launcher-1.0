@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -106,6 +107,30 @@ internal fun Modifier.addWidgetOnLongPress(onLongPress: () -> Unit): Modifier {
     }
 }
 
+// The widget still receives normal taps. A held touch is claimed before the provider handles release.
+private fun Modifier.revealWidgetControls(haptic: () -> Unit, reveal: () -> Unit): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val endedBeforeHold = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                var holding = true
+                while (holding) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull()
+                    holding = change != null && change.pressed && change.id == down.id &&
+                        (change.position - down.position).getDistance() <= viewConfiguration.touchSlop
+                }
+            }
+            if (endedBeforeHold != null) return@awaitEachGesture
+            haptic()
+            reveal()
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+            reveal()
+        }
+    }
+
 internal fun maximumHomeWidgetHeight(screenHeightDp: Int): Int =
     (screenHeightDp * 0.36f).roundToInt().coerceIn(100, 320)
 
@@ -126,6 +151,7 @@ internal fun WorkspaceWidgetCard(
     val plate = LocalNourColorPlate.current
     val gripColors = MaterialTheme.colorScheme
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val savedWidth = item.widgetWidthPercent
     val savedHeight = item.heightDp.coerceIn(72, maxHeightDp)
     val savedSize = Size(savedWidth.toFloat(), savedHeight.toFloat())
@@ -137,6 +163,20 @@ internal fun WorkspaceWidgetCard(
     val latestCanResize by rememberUpdatedState(canResizeTo)
     var bodySize by remember(widgetId) { mutableStateOf(IntSize.Zero) }
     var resizing by remember(widgetId) { mutableStateOf(false) }
+    var controlsVisible by remember(widgetId) { mutableStateOf(true) }
+    var revealCount by remember(widgetId) { mutableIntStateOf(0) }
+
+    fun revealControls() {
+        controlsVisible = true
+        revealCount++
+    }
+
+    LaunchedEffect(revealCount, resizing, moving) {
+        if (!resizing && !moving && controlsVisible) {
+            delay(2_000)
+            controlsVisible = false
+        }
+    }
     val hostedWidget = remember(widgetId) { widgetController.getOrCreateView(widgetId) }
 
     LaunchedEffect(hostedWidget, bodySize, density, resizing) {
@@ -197,6 +237,19 @@ internal fun WorkspaceWidgetCard(
                     hostedWidget ?: View(context)
                 },
                 modifier = Modifier.fillMaxSize().onSizeChanged { bodySize = it }
+                    .semantics {
+                        customActions = listOf(CustomAccessibilityAction("Show widget controls") {
+                            revealControls()
+                            true
+                        })
+                    }
+                    .then(
+                        if (resizing) Modifier
+                        else Modifier.revealWidgetControls(
+                            haptic = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            reveal = ::revealControls
+                        )
+                    )
             )
             if (resizing) {
                 Box(
@@ -251,7 +304,7 @@ internal fun WorkspaceWidgetCard(
                 }
             }
 
-            if (moveCallbacks != null && !resizing) {
+            if (moveCallbacks != null && !resizing && (controlsVisible || moving)) {
                 Box(
                     modifier = Modifier.align(Alignment.TopStart)
                         .size(44.dp)
@@ -309,7 +362,7 @@ internal fun WorkspaceWidgetCard(
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = "Save widget size", tint = plate.seed)
                     }
-                } else {
+                } else if (controlsVisible) {
                     IconButton(onClick = { resizing = true }, modifier = Modifier.size(buttonSize)) {
                         Icon(Icons.Rounded.AspectRatio, contentDescription = "Resize widget", tint = Color.White)
                     }

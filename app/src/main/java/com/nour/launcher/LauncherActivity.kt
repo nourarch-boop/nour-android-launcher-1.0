@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.media.AudioManager
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -43,6 +45,7 @@ import com.nour.launcher.core.system.LauncherNotificationListener
 import com.nour.launcher.core.system.MultiCenterPreviewService
 import com.nour.launcher.core.system.NetworkSpeedStatusService
 import com.nour.launcher.core.system.PermissionChecklistItem
+import com.nour.launcher.core.system.ScreenRecordingService
 import com.nour.launcher.core.ui.NourLauncherTheme
 import com.nour.launcher.core.ui.clearIconBitmapCache
 import com.nour.launcher.feature.home.LauncherRootScreen
@@ -83,6 +86,38 @@ class LauncherActivity : ComponentActivity() {
     private val roleAndSettingsLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { refreshPermissions() }
+
+    private val screenRecordConsent = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val consent = result.data ?: return@registerForActivityResult
+        if (result.resultCode == RESULT_OK) {
+            runCatching { ScreenRecordingService.start(this, consent) }
+                .onFailure {
+                    Toast.makeText(this, "Couldn't start screen recording", Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
+
+    private fun toggleScreenRecording() {
+        if (ScreenRecordingService.isRecording.value) {
+            ScreenRecordingService.stop(this)
+            return
+        }
+
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val request = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+        controlCenterVisible = false
+        try {
+            screenRecordConsent.launch(request)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Screen recording is unavailable", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val bindWidgetLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -151,6 +186,7 @@ class LauncherActivity : ComponentActivity() {
             val homeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME_WIDGET).collectAsState(initial = emptyList())
             val speed by app.speedMonitor.observeSpeed(1000L).collectAsState(initial = NetworkSpeedSample())
             val mediaState by LauncherNotificationListener.mediaState.collectAsState()
+            val screenRecording by ScreenRecordingService.isRecording.collectAsState()
 
             LaunchedEffect(loadedSettings?.onboardingCompleted) {
                 val done = loadedSettings?.onboardingCompleted ?: return@LaunchedEffect
@@ -209,6 +245,8 @@ class LauncherActivity : ComponentActivity() {
                             mediaState = mediaState,
                             recentApps = recentApps,
                             controlCenterVisible = controlCenterVisible,
+                            screenRecording = screenRecording,
+                            onToggleScreenRecording = ::toggleScreenRecording,
                             searchVisible = searchVisible,
                             drawerVisible = drawerVisible,
                             volumeHudVisible = volumeHudVisible,
