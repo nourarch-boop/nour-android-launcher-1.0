@@ -134,6 +134,8 @@ internal fun LauncherRootScreen(
     screenRecording: Boolean,
     onToggleScreenRecording: () -> Unit,
     searchVisible: Boolean,
+    canSearchContacts: Boolean,
+    onRequestContactsAccess: () -> Unit,
     drawerVisible: Boolean,
     volumeHudVisible: Boolean,
     multiCenterVisible: Boolean,
@@ -849,6 +851,8 @@ internal fun LauncherRootScreen(
         UniversalSearchOverlay(
             visible = searchVisible,
             searchIndex = searchIndex,
+            canSearchContacts = canSearchContacts,
+            onRequestContactsAccess = onRequestContactsAccess,
             settings = settings,
             onLaunchApp = onLaunchApp,
             dragging = searchDragActive,

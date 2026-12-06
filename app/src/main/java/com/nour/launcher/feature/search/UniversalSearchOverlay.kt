@@ -1,5 +1,8 @@
 package com.nour.launcher.feature.search
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -8,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -27,11 +32,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,11 +52,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nour.launcher.core.model.AppInfo
@@ -57,17 +66,20 @@ import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.core.ui.LocalNourColorPlate
 import com.nour.launcher.feature.home.workspaceAppDrag
+import kotlinx.coroutines.delay
 
 /**
  * Swipe-Down Universal Search Overlay:
  * - Auto-focuses keyboard immediately on pull-down
- * - Ranked name, initial, and category matches across installed apps
+ * - Ranked app matches and local contact results from the same query
  * - Press Enter/Search on keyboard to launch the top result immediately
  */
 @Composable
 internal fun UniversalSearchOverlay(
     visible: Boolean,
     searchIndex: LauncherAppSearchIndex,
+    canSearchContacts: Boolean,
+    onRequestContactsAccess: () -> Unit,
     settings: LauncherSettingsState,
     onLaunchApp: (AppInfo) -> Unit,
     dragging: Boolean,
@@ -79,6 +91,8 @@ internal fun UniversalSearchOverlay(
     modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
+    val context = LocalContext.current
+    val contactSearch = remember(context) { LauncherContactSearch(context.contentResolver) }
     var query by remember(visible) { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -94,6 +108,17 @@ internal fun UniversalSearchOverlay(
         onAddToHome(app)
     }
 
+    fun openContact(contact: SearchContact) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, contact.lookupUri))
+            dismissSearch()
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "Couldn't open contact", Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(context, "Couldn't open contact", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     BackHandler(enabled = visible, onBack = dismissSearch)
 
     AnimatedVisibility(
@@ -105,6 +130,17 @@ internal fun UniversalSearchOverlay(
     ) {
         val results = remember(query, searchIndex) {
             if (query.isBlank()) searchIndex.apps.take(12) else searchIndex.search(query)
+        }
+        var contacts by remember(query, canSearchContacts) { mutableStateOf<List<SearchContact>>(emptyList()) }
+        var searchingContacts by remember(query, canSearchContacts) {
+            mutableStateOf(canSearchContacts && query.isNotBlank())
+        }
+        LaunchedEffect(visible, query, canSearchContacts) {
+            if (visible && searchingContacts) {
+                delay(90)
+                contacts = contactSearch.search(query)
+                searchingContacts = false
+            }
         }
         val listState = rememberLazyListState()
         LaunchedEffect(visible, dragging) {
@@ -129,7 +165,7 @@ internal fun UniversalSearchOverlay(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Search apps & categories...", fontSize = 14.sp) },
+                placeholder = { Text("Search apps & contacts…", fontSize = 14.sp) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = plate.seed) },
                 trailingIcon = {
                     IconButton(onClick = {
@@ -146,9 +182,14 @@ internal fun UniversalSearchOverlay(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(
                     onGo = {
-                        if (query.isNotBlank()) results.firstOrNull()?.let {
-                            dismissSearch()
-                            onLaunchApp(it)
+                        if (query.isNotBlank()) {
+                            val app = results.firstOrNull()
+                            if (app != null) {
+                                dismissSearch()
+                                onLaunchApp(app)
+                            } else {
+                                contacts.firstOrNull()?.let(::openContact)
+                            }
                         }
                     }
                 ),
@@ -169,12 +210,40 @@ internal fun UniversalSearchOverlay(
                 contentPadding = PaddingValues(bottom = 16.dp),
                 userScrollEnabled = !dragging
             ) {
-                if (results.isEmpty() && query.isNotBlank()) {
-                    item {
-                        Text("No apps found", color = plate.onSmokedMuted, fontSize = 14.sp)
+                if (!canSearchContacts && query.isNotBlank()) {
+                    item(key = "contacts_permission") {
+                        TextButton(onClick = onRequestContactsAccess) { Text("Allow contacts access") }
                     }
                 }
-                items(results, key = { it.key }) { app ->
+                if (contacts.isNotEmpty()) {
+                    item(key = "contacts_heading") { SearchSectionLabel("Contacts") }
+                    items(contacts, key = { "contact:${it.lookupUri}" }) { contact ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { openContact(contact) }
+                                .padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Person, contentDescription = null, tint = plate.onSmokedMuted)
+                            }
+                            Text(
+                                contact.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (results.isNotEmpty()) item(key = "apps_heading") { SearchSectionLabel("Apps") }
+                }
+                if (results.isEmpty() && contacts.isEmpty() && query.isNotBlank() && !searchingContacts) {
+                    item(key = "empty") {
+                        Text(
+                            if (canSearchContacts) "No apps or contacts found" else "No apps found",
+                            color = plate.onSmokedMuted, fontSize = 14.sp
+                        )
+                    }
+                }
+                items(results, key = { "app:${it.key}" }) { app ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -217,4 +286,16 @@ internal fun UniversalSearchOverlay(
             }
         }
     }
+}
+
+
+@Composable
+private fun SearchSectionLabel(title: String) {
+    Text(
+        title,
+        color = LocalNourColorPlate.current.onSmokedMuted,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+    )
 }

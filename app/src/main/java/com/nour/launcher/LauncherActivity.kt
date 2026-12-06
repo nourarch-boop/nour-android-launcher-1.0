@@ -1,11 +1,13 @@
 package com.nour.launcher
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -63,6 +65,8 @@ class LauncherActivity : ComponentActivity() {
     private var permissionItems by mutableStateOf<List<PermissionChecklistItem>>(emptyList())
     private var showPermissionsWizard by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
+    private var canSearchContacts by mutableStateOf(false)
+    private var contactsPermissionBlocked = false
     private var controlCenterVisible by mutableStateOf(false)
     private var searchVisible by mutableStateOf(false)
     private var drawerVisible by mutableStateOf(false)
@@ -82,6 +86,23 @@ class LauncherActivity : ComponentActivity() {
     private val runtimePermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { refreshPermissions() }
+
+    private val contactsPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        contactsPermissionBlocked = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
+        refreshPermissions()
+    }
+
+    private fun requestContactsAccess() {
+        if (contactsPermissionBlocked) {
+            roleAndSettingsLauncher.launch(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            )
+        } else {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
     private val roleAndSettingsLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -248,6 +269,8 @@ class LauncherActivity : ComponentActivity() {
                             screenRecording = screenRecording,
                             onToggleScreenRecording = ::toggleScreenRecording,
                             searchVisible = searchVisible,
+                            canSearchContacts = canSearchContacts,
+                            onRequestContactsAccess = ::requestContactsAccess,
                             drawerVisible = drawerVisible,
                             volumeHudVisible = volumeHudVisible,
                             multiCenterVisible = multiCenterVisible,
@@ -618,6 +641,7 @@ class LauncherActivity : ComponentActivity() {
     }
 
     private fun refreshPermissions() {
+        canSearchContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         permissionItems = app.permissions.evaluateAll()
     }
 
