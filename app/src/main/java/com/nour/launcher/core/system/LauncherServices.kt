@@ -3,6 +3,7 @@ package com.nour.launcher.core.system
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -71,8 +72,15 @@ class LauncherAccessibilityService : AccessibilityService() {
         fun lockScreen(): Boolean =
             instance?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) == true
 
-        fun expandNotifications(): Boolean =
-            instance?.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) == true
+        fun expandNotifications(context: Context): Boolean {
+            if (instance?.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) == true) return true
+
+            // Some Android builds expose panel expansion through the existing EXPAND_STATUS_BAR permission.
+            val statusBar = context.getSystemService("statusbar") ?: return false
+            return runCatching {
+                statusBar.javaClass.getMethod("expandNotificationsPanel").invoke(statusBar)
+            }.isSuccess
+        }
 
         fun openSystemRecents(): Boolean {
             val service = instance ?: return false

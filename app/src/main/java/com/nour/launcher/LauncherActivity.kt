@@ -609,7 +609,7 @@ class LauncherActivity : ComponentActivity() {
             GestureAction.OPEN_SETTINGS -> showSettings = true
             GestureAction.TAKE_SCREENSHOT -> LauncherAccessibilityService.takeScreenshot()
             GestureAction.LOCK_SCREEN -> LauncherAccessibilityService.lockScreen()
-            GestureAction.EXPAND_NOTIFICATIONS -> LauncherAccessibilityService.expandNotifications()
+            GestureAction.EXPAND_NOTIFICATIONS -> LauncherAccessibilityService.expandNotifications(this)
             GestureAction.TOGGLE_FLASHLIGHT -> {
                 app.hardwareBridge.toggleFlashlight()
                 hwState = app.hardwareBridge.readState()

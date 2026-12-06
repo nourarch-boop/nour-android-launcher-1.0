@@ -145,7 +145,8 @@ internal fun WorkspaceWidgetCard(
     positionForSize: ((widthPercent: Float, heightPx: Float) -> IntOffset)? = null,
     canResizeTo: (widthPercent: Float, heightPx: Float) -> Boolean = { _, _ -> true },
     moveCallbacks: WidgetMoveCallbacks? = null,
-    moving: Boolean = false
+    moving: Boolean = false,
+    onResizeDragChanged: (Boolean) -> Unit = {}
 ) {
     val widgetId = item.appWidgetId ?: return
     val plate = LocalNourColorPlate.current
@@ -160,6 +161,7 @@ internal fun WorkspaceWidgetCard(
     var gripCoordinates by remember(widgetId) { mutableStateOf<LayoutCoordinates?>(null) }
     val latestItem by rememberUpdatedState(item)
     val latestMoveCallbacks by rememberUpdatedState(moveCallbacks)
+    val resizeDragChanged by rememberUpdatedState(onResizeDragChanged)
     val latestCanResize by rememberUpdatedState(canResizeTo)
     var bodySize by remember(widgetId) { mutableStateOf(IntSize.Zero) }
     var resizing by remember(widgetId) { mutableStateOf(false) }
@@ -280,11 +282,16 @@ internal fun WorkspaceWidgetCard(
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 down.consume()
-                                drag(down.id) { change ->
-                                    val delta = change.positionChange()
-                                    val widthScale = if (positionForSize == null) 200f else 100f
-                                    changeSize(delta.x * widthScale / availableWidthPx, delta.y.toDp().value)
-                                    change.consume()
+                                resizeDragChanged(true)
+                                try {
+                                    drag(down.id) { change ->
+                                        val delta = change.positionChange()
+                                        val widthScale = if (positionForSize == null) 200f else 100f
+                                        changeSize(delta.x * widthScale / availableWidthPx, delta.y.toDp().value)
+                                        change.consume()
+                                    }
+                                } finally {
+                                    resizeDragChanged(false)
                                 }
                             }
                         },

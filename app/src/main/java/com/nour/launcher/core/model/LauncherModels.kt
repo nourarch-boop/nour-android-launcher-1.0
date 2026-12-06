@@ -45,9 +45,9 @@ enum class PaletteMood(val label: String) {
 /** Global & per-item gesture triggers (100% user-customizable). */
 enum class GestureTrigger(val label: String) {
     SWIPE_UP("Swipe Up"),
-    SWIPE_DOWN("Center Pull Down (Home)"),
-    TOP_LEFT_SWIPE_DOWN("Left-Side Pull Down"),
-    TOP_RIGHT_SWIPE_DOWN("Right-Side Pull Down"),
+    SWIPE_DOWN("Pull Down (Home)"),
+    TOP_LEFT_SWIPE_DOWN("Top-Left Pull Down"),
+    TOP_RIGHT_SWIPE_DOWN("Top-Right Pull Down"),
     TWO_FINGER_UP("2-Finger Swipe Up"),
     TWO_FINGER_DOWN("2-Finger Swipe Down"),
     THREE_FINGER_DOWN("3-Finger Pull Down"),

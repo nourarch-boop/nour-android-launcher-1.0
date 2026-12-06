@@ -158,7 +158,7 @@ class NetworkSpeedStatusService : Service() {
 
         if (leftPullStrip == null) {
             leftPullStrip = createStrip(Gravity.TOP or Gravity.START) {
-                LauncherAccessibilityService.expandNotifications()
+                LauncherAccessibilityService.expandNotifications(this)
             }
         }
         if (rightPullStrip == null) {

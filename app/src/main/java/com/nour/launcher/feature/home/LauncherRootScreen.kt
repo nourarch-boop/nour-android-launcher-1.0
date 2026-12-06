@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
@@ -189,6 +191,7 @@ internal fun LauncherRootScreen(
     var dockPicker by remember { mutableStateOf(false) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
+    var resizingWidget by remember { mutableStateOf(false) }
     var activeWidgetDrag by remember { mutableStateOf<WidgetDrag?>(null) }
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
     var activeDragEntity by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
@@ -442,7 +445,8 @@ internal fun LauncherRootScreen(
         }
     }
 
-    val launcherGesturesBlocked = controlCenterVisible || searchVisible || drawerVisible ||
+    val topPullBoundary = WindowInsets.statusBars.getTop(density) + with(density) { 48.dp.toPx() }
+    val launcherGesturesBlocked = resizingWidget || controlCenterVisible || searchVisible || drawerVisible ||
         isDraggingWorkspaceItem || movingHomeItem != null || pendingDropApp != null || popupApp != null
 
     Box(
@@ -451,6 +455,10 @@ internal fun LauncherRootScreen(
             .onGloballyPositioned { rootOrigin = it.positionInWindow() }
             .onSizeChanged { rootWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .launcherGestures(
+                topPullBoundaryPx = topPullBoundary,
+                fastSearchPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
+                    pagerState.currentPage in 1..homePageCount &&
+                    settings.gestureBindings[GestureTrigger.SWIPE_DOWN] == GestureAction.OPEN_SEARCH,
                 fastControlPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
                     settings.gestureBindings[GestureTrigger.TOP_RIGHT_SWIPE_DOWN] == GestureAction.OPEN_CONTROL_CENTER,
                 fastNotificationsPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
@@ -458,7 +466,7 @@ internal fun LauncherRootScreen(
                 fastMultiCenterSwipeEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
                     pagerState.currentPage in 1..homePageCount &&
                     settings.gestureBindings[GestureTrigger.SWIPE_UP] == GestureAction.OPEN_MULTI_CENTER
-            ) { trigger ->
+            ) { trigger, startedAtTop ->
                 // Pulling down while Multi Center is open always returns straight back to Desktop
                 if (multiCenterVisible) {
                     if (trigger == GestureTrigger.SWIPE_DOWN || trigger == GestureTrigger.TOP_RIGHT_SWIPE_DOWN) {
@@ -470,13 +478,16 @@ internal fun LauncherRootScreen(
                     return@launcherGestures
                 }
                 if (launcherGesturesBlocked) return@launcherGestures
-                // 1-finger Center Swipe Up / Down only trigger on Home Pages so 00 Page & EP scroll freely;
-                // Left-Side (Notifications) & Right-Side (Control Center) work on EVERY page!
+                // The Home pull stays separate from scrolling on the 00 Page and End Page.
                 val isHomePage = pagerState.currentPage in 1..homePageCount
                 if (!isHomePage && (trigger == GestureTrigger.SWIPE_UP || trigger == GestureTrigger.SWIPE_DOWN)) {
                     return@launcherGestures
                 }
                 val action = settings.gestureBindings[trigger] ?: GestureAction.NONE
+                val isDownwardPull = trigger == GestureTrigger.SWIPE_DOWN ||
+                    trigger == GestureTrigger.TWO_FINGER_DOWN || trigger == GestureTrigger.THREE_FINGER_DOWN
+                val opensPanel = action == GestureAction.EXPAND_NOTIFICATIONS || action == GestureAction.OPEN_CONTROL_CENTER
+                if (isDownwardPull && opensPanel && !startedAtTop) return@launcherGestures
                 onGestureAction(action) { targetPage ->
                     val resolved = if (targetPage == 2) epVisualPage else targetPage.coerceIn(0, epVisualPage)
                     scope.launch { pagerState.animateScrollToPage(resolved, animationSpec = pageScrollSpec) }
@@ -631,6 +642,7 @@ internal fun LauncherRootScreen(
                                 onShowWidgetPicker = { widgetPickerPage = page },
                                 onRemoveWidget = onRemoveWidget,
                                 onResizeWidget = onResizeWidget,
+                                onWidgetResizeDragChanged = { resizingWidget = it },
                                 widgetMoveCallbacks = widgetMoveCallbacks,
                                 movingWidgetId = activeWidgetDrag?.item?.id,
                                 onWorkspaceBoundsChanged = { bounds -> homeWorkspaceBounds[homeIdx] = bounds },

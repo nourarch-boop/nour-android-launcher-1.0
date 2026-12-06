@@ -98,6 +98,7 @@ internal fun HomeGridPage(
     onShowWidgetPicker: () -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
+    onWidgetResizeDragChanged: (Boolean) -> Unit,
     widgetMoveCallbacks: WidgetMoveCallbacks,
     movingWidgetId: Long?,
     onWorkspaceBoundsChanged: (Rect) -> Unit,
@@ -165,6 +166,7 @@ internal fun HomeGridPage(
                                 widget, widgetController, onRemoveWidget, onResizeWidget,
                                 modifier = Modifier.fillParentMaxWidth(),
                                 maxHeightDp = maxWidgetHeight,
+                                onResizeDragChanged = onWidgetResizeDragChanged,
                                 moveCallbacks = widgetMoveCallbacks,
                                 moving = movingWidgetId == widget.id
                             )
@@ -361,6 +363,7 @@ internal fun HomeGridPage(
                             widget, widgetController, onRemoveWidget, onResizeWidget,
                             modifier = Modifier.matchParentSize(),
                             maxHeightDp = maxWidgetHeight,
+                            onResizeDragChanged = onWidgetResizeDragChanged,
                             positionForSize = { width, height ->
                                 val point = widgetBounds(widget, workspaceBounds, width, height).topLeft - workspaceBounds.topLeft
                                 IntOffset(point.x.roundToInt(), point.y.roundToInt())
