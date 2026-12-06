@@ -92,7 +92,7 @@ internal fun WallpaperPreview(photo: ImageBitmap?, s: LauncherSettingsState, foc
     var zoom by remember(s.wallpaperUri, s.wallpaperZoom) { mutableFloatStateOf(s.wallpaperZoom) }
     val save by rememberUpdatedState(focus)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(Modifier.height((config.screenHeightDp * .36f).dp)
+        Box(Modifier.height((config.screenHeightDp * (if (config.screenHeightDp >= 600) .54f else .36f)).dp)
             .aspectRatio(config.screenWidthDp.toFloat() / config.screenHeightDp)
             .background(Color.DarkGray).pointerInput(photo, s.wallpaperStretch, s.wallpaperZoom, s.wallpaperX, s.wallpaperY) {
                 val image = photo ?: return@pointerInput
