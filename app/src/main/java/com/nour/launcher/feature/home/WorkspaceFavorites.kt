@@ -73,6 +73,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -163,6 +164,7 @@ internal fun FavoritesShortcut(
                     }
                 }
             }
+            .semantics { contentDescription = "Favorites" }
             .clickable(
                 interactionSource = interactions,
                 indication = null,
@@ -397,11 +399,15 @@ internal fun FavoritesOverlay(
                             }
                         }
                         Box(
-                            Modifier.size(54.dp).clip(CircleShape).clickable(
-                                interactionSource = hubInteractions,
-                                indication = null,
-                                role = Role.Button, onClickLabel = "Collapse Favorites", onClick = ::collapse
-                            ),
+                            Modifier.size(54.dp)
+                                .clip(CircleShape)
+                                .semantics { contentDescription = "Collapse Favorites" }
+                                .clickable(
+                                    interactionSource = hubInteractions,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = ::collapse
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             FavoritesHub(
@@ -497,7 +503,7 @@ private fun FavoritesHub(size: Dp, modifier: Modifier = Modifier) {
         Modifier.size(size).then(modifier).background(plate.seed, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Rounded.Add, contentDescription = "Favorites", tint = Color(0xFF10221E), modifier = Modifier.size(size * .61f))
+        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color(0xFF10221E), modifier = Modifier.size(size * .61f))
     }
 }
 
