@@ -89,6 +89,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun HomeGridPage(
     pageIndex: Int,
+    favoritesShortcut: @Composable () -> Unit,
     itemsOnPage: List<WorkspaceItemEntity>,
     appsByKey: Map<String, AppInfo>,
     settings: LauncherSettingsState,
@@ -127,12 +128,16 @@ internal fun HomeGridPage(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         if (pageIndex == 0) {
-            HomeStyleHeader(
-                preset = settings.homeStylePreset,
-                speed = speed,
-                ramRefreshTick = ramRefreshTick,
-                onCleanRam = onCleanRam
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HomeStyleHeader(
+                    preset = settings.homeStylePreset,
+                    speed = speed,
+                    ramRefreshTick = ramRefreshTick,
+                    onCleanRam = onCleanRam,
+                    modifier = Modifier.weight(1f)
+                )
+                favoritesShortcut()
+            }
             Spacer(Modifier.height(8.dp))
         }
 
@@ -390,7 +395,8 @@ private fun HomeStyleHeader(
     preset: HomeStylePreset,
     speed: NetworkSpeedSample,
     ramRefreshTick: Int,
-    onCleanRam: () -> Unit
+    onCleanRam: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
     val dateStr = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d")) }
@@ -398,7 +404,7 @@ private fun HomeStyleHeader(
     when (preset) {
         HomeStylePreset.CLEAN_CLASSIC -> {
             Column(
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxWidth()
                     .padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -410,7 +416,7 @@ private fun HomeStyleHeader(
 
         HomeStylePreset.COLOR_PLATE_MINIMAL -> {
             Row(
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
                     .background(plate.smokedSurface)
@@ -429,7 +435,7 @@ private fun HomeStyleHeader(
 
         HomeStylePreset.GOOGLE_NATIVE_FRAMELESS -> {
             Column(
-                modifier = Modifier
+                modifier = modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {

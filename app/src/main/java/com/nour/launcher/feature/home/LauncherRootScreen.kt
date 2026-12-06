@@ -125,6 +125,8 @@ internal fun LauncherRootScreen(
     apps: List<AppInfo>,
     homeItems: List<WorkspaceItemEntity>,
     dockItems: List<WorkspaceItemEntity>,
+    favoriteItems: List<WorkspaceItemEntity>,
+    onAddFavorite: (AppInfo) -> Unit,
     preHomeWidgets: List<WorkspaceItemEntity>,
     homeWidgets: List<WorkspaceItemEntity>,
     speed: NetworkSpeedSample,
@@ -187,6 +189,11 @@ internal fun LauncherRootScreen(
     val totalPages = homePageCount + 2 // Page 0 = 00, Pages 1..homePageCount = Home, Last = EP
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { totalPages })
     val appsByKey = remember(apps) { apps.associateBy { it.key } }
+    val favorites = remember(favoriteItems, appsByKey) {
+        favoriteItems.mapNotNull { item -> appsByKey[item.componentKey]?.let { item to it } }
+    }
+    val favoriteApps = remember(favorites) { favorites.map { it.second } }
+    var favoritesOpen by remember { mutableStateOf(false) }
     val searchIndex = remember(apps) { LauncherAppSearchIndex(apps) }
     val homeItemsByPage = remember(homeItems) { homeItems.groupBy { it.pageIndex } }
     val homeWidgetsByPage = remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } }
@@ -458,6 +465,7 @@ internal fun LauncherRootScreen(
             activeDragApp = null
             activeDragEntity = null
             searchDragActive = false
+            favoritesOpen = false
             widgetPickerPage = null
             activeWidgetDrag = null
             pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
@@ -465,7 +473,7 @@ internal fun LauncherRootScreen(
     }
 
     val topPullBoundary = WindowInsets.statusBars.getTop(density) + with(density) { 48.dp.toPx() }
-    val launcherGesturesBlocked = resizingWidget || controlCenterVisible || searchVisible || drawerVisible ||
+    val launcherGesturesBlocked = favoritesOpen || resizingWidget || controlCenterVisible || searchVisible || drawerVisible ||
         isDraggingWorkspaceItem || movingHomeItem != null || pendingDropApp != null || popupApp != null
 
     Box(
@@ -574,13 +582,14 @@ internal fun LauncherRootScreen(
             // 3-Zone HorizontalPager with 2x faster 90 FPS GPU-accelerated transitions
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !isDraggingWorkspaceItem,
+                userScrollEnabled = !isDraggingWorkspaceItem && !favoritesOpen,
                 // Keep the icon that owns the pointer gesture composed across page turns.
                 beyondViewportPageCount = if (isDraggingWorkspaceItem) totalPages - 1 else 1,
                 flingBehavior = fastFlingBehavior,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .alpha(if (favoritesOpen) 0f else 1f)
                     .clipToBounds()
             ) { page ->
                 Box(
@@ -645,6 +654,9 @@ internal fun LauncherRootScreen(
                             val homeIdx = page - 1
                             HomeGridPage(
                                 pageIndex = homeIdx,
+                                favoritesShortcut = {
+                                    FavoritesShortcut(favoriteApps, settings, onOpen = { favoritesOpen = true })
+                                },
                                 itemsOnPage = homeItemsByPage[homeIdx].orEmpty(),
                                 appsByKey = appsByKey,
                                 settings = settings,
@@ -849,6 +861,20 @@ internal fun LauncherRootScreen(
             },
             onDismiss = onDismissAppDrawer
         )
+
+        if (favoritesOpen) {
+            FavoritesOverlay(
+                entries = favorites,
+                searchIndex = searchIndex,
+                settings = settings,
+                onAdd = onAddFavorite,
+                onRemove = onRemoveHomeItem,
+                onUninstall = onUninstallApp,
+                onLaunch = onLaunchApp,
+                onClose = { favoritesOpen = false },
+                modifier = Modifier.zIndex(101f)
+            )
+        }
 
         // Swipe-Down Universal Search Overlay
         UniversalSearchOverlay(

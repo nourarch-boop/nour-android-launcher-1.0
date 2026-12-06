@@ -51,6 +51,7 @@ import com.nour.launcher.core.system.ScreenRecordingService
 import com.nour.launcher.core.ui.NourLauncherTheme
 import com.nour.launcher.core.ui.clearIconBitmapCache
 import com.nour.launcher.feature.home.LauncherRootScreen
+import com.nour.launcher.feature.home.MAX_FAVORITES
 import com.nour.launcher.feature.home.NewWidgetPosition
 import com.nour.launcher.feature.onboarding.PermissionsWizardScreen
 import com.nour.launcher.feature.settings.SettingsScreen
@@ -61,6 +62,7 @@ import kotlinx.coroutines.launch
 class LauncherActivity : ComponentActivity() {
 
     private lateinit var app: NourLauncherApp
+    private val favoritesFlow by lazy { app.database.workspaceDao().observeByContainer(WorkspaceContainer.FAVORITES) }
 
     private var permissionItems by mutableStateOf<List<PermissionChecklistItem>>(emptyList())
     private var showPermissionsWizard by mutableStateOf(false)
@@ -153,9 +155,18 @@ class LauncherActivity : ComponentActivity() {
         pendingWidgetPosition = null
     }
 
+    private var pendingUninstallKey: String? = null
+
     private val uninstallApp = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uninstallKey = pendingUninstallKey
+        pendingUninstallKey = null
         when (result.resultCode) {
-            RESULT_OK -> lifecycleScope.launch { app.appRepository.loadInstalledApps() }
+            RESULT_OK -> lifecycleScope.launch {
+                app.appRepository.loadInstalledApps()
+                if (uninstallKey != null && app.appRepository.apps.value.none { it.key == uninstallKey }) {
+                    app.database.workspaceDao().deleteEntryByKey(WorkspaceContainer.FAVORITES, uninstallKey)
+                }
+            }
             RESULT_FIRST_USER -> showUninstallUnavailable()
         }
     }
@@ -164,11 +175,14 @@ class LauncherActivity : ComponentActivity() {
         val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", appInfo.packageName, null))
             .putExtra(Intent.EXTRA_USER, appInfo.userHandle)
             .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+        pendingUninstallKey = appInfo.key
         try {
             uninstallApp.launch(intent)
         } catch (_: ActivityNotFoundException) {
+            pendingUninstallKey = null
             showUninstallUnavailable()
         } catch (_: SecurityException) {
+            pendingUninstallKey = null
             showUninstallUnavailable()
         }
     }
@@ -179,6 +193,7 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingUninstallKey = savedInstanceState?.getString("pending_uninstall_key")
         pendingWidgetId = savedInstanceState?.getInt("pending_widget_id", -1) ?: -1
         pendingWidgetHomePage = savedInstanceState?.getInt("pending_widget_home_page", -1)?.takeIf { it >= 0 }
         pendingWidgetPosition = savedInstanceState?.getIntArray("pending_widget_position")?.let { values ->
@@ -191,6 +206,7 @@ class LauncherActivity : ComponentActivity() {
         lifecycleScope.launch {
             app.appRepository.loadInstalledApps()
             seedInitialHomeItemsIfEmpty()
+            seedFavorites()
             if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER && !multiCenterVisible) {
                 openMultiCenter()
             }
@@ -202,6 +218,7 @@ class LauncherActivity : ComponentActivity() {
             val settings = loadedSettings ?: return@setContent
             val apps by app.appRepository.apps.collectAsState()
             val homeItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME).collectAsState(initial = emptyList())
+            val favoriteItems by favoritesFlow.collectAsState(initial = emptyList())
             val dockItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.DOCK).collectAsState(initial = emptyList())
             val preHomeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.PRE_HOME_00).collectAsState(initial = emptyList())
             val homeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME_WIDGET).collectAsState(initial = emptyList())
@@ -258,6 +275,8 @@ class LauncherActivity : ComponentActivity() {
                             apps = apps,
                             homeItems = homeItems,
                             dockItems = dockItems,
+                            favoriteItems = favoriteItems,
+                            onAddFavorite = ::addFavorite,
                             preHomeWidgets = preHomeWidgets,
                             homeWidgets = homeWidgets,
                             speed = speed,
@@ -655,6 +674,7 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("pending_uninstall_key", pendingUninstallKey)
         outState.putInt("pending_widget_id", pendingWidgetId)
         outState.putInt("pending_widget_home_page", pendingWidgetHomePage ?: -1)
         pendingWidgetPosition?.let {
@@ -705,6 +725,45 @@ class LauncherActivity : ComponentActivity() {
             )
         }
     }
+
+    private fun addFavorite(appInfo: AppInfo) {
+        lifecycleScope.launch {
+            val database = app.database
+            val dao = database.workspaceDao()
+            val favorites = WorkspaceContainer.FAVORITES
+            database.withTransaction {
+                val entries = dao.listByContainer(favorites).filter { it.type == "APP" }
+                if (entries.size < MAX_FAVORITES && entries.none { it.componentKey == appInfo.key }) {
+                    val position = (dao.lastPosition(favorites) ?: -1) + 1
+                    dao.upsert(favoriteEntry(appInfo.key, position))
+                }
+            }
+        }
+    }
+
+    private suspend fun seedFavorites() {
+        val database = app.database
+        val dao = database.workspaceDao()
+        val installedKeys = app.appRepository.apps.value.map { it.key }.toSet()
+        if (installedKeys.isEmpty()) return
+
+        database.withTransaction {
+            if (dao.countInContainer(WorkspaceContainer.FAVORITES) != 0) return@withTransaction
+
+            val shortcuts = dao.listByContainer(WorkspaceContainer.DOCK) +
+                dao.listByContainer(WorkspaceContainer.HOME).filter { it.pageIndex == 0 }
+            val keys = shortcuts.mapNotNull { it.componentKey }.filter { it in installedKeys }.distinct().take(6)
+            val folderMarker = WorkspaceItemEntity(
+                type = "FOLDER", container = WorkspaceContainer.FAVORITES, pageIndex = -1, cellX = 0, cellY = 0
+            )
+            dao.insertAll(listOf(folderMarker) + keys.mapIndexed { index, key -> favoriteEntry(key, index) })
+        }
+    }
+
+    private fun favoriteEntry(key: String, position: Int) = WorkspaceItemEntity(
+        type = "APP", container = WorkspaceContainer.FAVORITES, pageIndex = position,
+        cellX = 0, cellY = 0, componentKey = key
+    )
 
     private suspend fun seedInitialHomeItemsIfEmpty() {
         val dao = app.database.workspaceDao()

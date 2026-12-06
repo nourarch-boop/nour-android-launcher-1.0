@@ -17,6 +17,7 @@ object WorkspaceContainer {
     const val DOCK = -101
     const val PRE_HOME_00 = -102
     const val HOME_WIDGET = -103
+    const val FAVORITES = -104
 }
 
 @Entity(tableName = "workspace_items")
@@ -46,6 +47,12 @@ data class AppCategoryOverrideEntity(
 interface WorkspaceDao {
     @Query("SELECT * FROM workspace_items WHERE container = :container ORDER BY pageIndex ASC, cellY ASC, cellX ASC")
     fun observeByContainer(container: Int): Flow<List<WorkspaceItemEntity>>
+
+    @Query("SELECT * FROM workspace_items WHERE container = :container ORDER BY pageIndex ASC, cellY ASC, cellX ASC")
+    suspend fun listByContainer(container: Int): List<WorkspaceItemEntity>
+
+    @Query("DELETE FROM workspace_items WHERE container = :container AND componentKey = :key")
+    suspend fun deleteEntryByKey(container: Int, key: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: WorkspaceItemEntity): Long
