@@ -64,7 +64,8 @@ internal fun HomeVolumeControl(
     onRequestSoundBars: () -> Unit,
     onVolumeChange: (Float) -> Unit,
     onToggleMute: () -> Unit,
-    onKnobBounds: (Rect) -> Unit
+    onKnobBounds: (Rect) -> Unit,
+    onOpenSettings: (() -> Unit)? = null
 ) {
     val theme = VolumeKnobTheme.entries[settings[THEME]]
     val accent = rgb(if (theme == VolumeKnobTheme.CUSTOM) settings[CUSTOM_COLOR] else theme.glow)
@@ -132,7 +133,7 @@ internal fun HomeVolumeControl(
                     size = if (compact) 64.dp else 68.dp,
                     showTicks = dialStyle != 4,
                     accentColor = accent,
-                    onPress = if (compact || !settings.enabled(SHOW_HEADER)) onToggleMute else null,
+                    onPress = onOpenSettings ?: (if (compact || !settings.enabled(SHOW_HEADER)) onToggleMute else null),
                     dragRange = 152.dp,
                     dialTrackColor = track,
                     dialLabelStyle = dialStyle,

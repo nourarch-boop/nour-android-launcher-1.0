@@ -67,6 +67,7 @@ class LauncherActivity : ComponentActivity() {
 
     private var permissionItems by mutableStateOf<List<PermissionChecklistItem>>(emptyList())
     private var showPermissionsWizard by mutableStateOf(false)
+    private var openVolumeTab by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
     private var canSearchContacts by mutableStateOf(false)
     private var contactsPermissionBlocked = false
@@ -271,6 +272,7 @@ class LauncherActivity : ComponentActivity() {
 
                     showSettings -> {
                         SettingsScreen(
+                            startOnVolume = openVolumeTab,
                             settings = settings,
                             soundBarsAllowed = soundBarsAllowed,
                             onRequestSoundBars = ::requestSoundBarsAccess,
@@ -500,7 +502,8 @@ class LauncherActivity : ComponentActivity() {
                                 }
                             },
                             onCloseMultiCenter = { multiCenterVisible = false },
-                            onOpenSettings = { showSettings = true },
+                            onOpenSettings = { openVolumeTab = false; showSettings = true },
+                            onOpenVolumeSettings = { openVolumeTab = true; showSettings = true },
                             onCleanRam = { cleanRamNow() },
                             ramRefreshTick = ramRefreshTick
                         )
@@ -771,7 +774,10 @@ class LauncherActivity : ComponentActivity() {
             GestureAction.OPEN_END_PAGE -> lifecycleScope.launch { scrollToPage(2) }
             GestureAction.OPEN_PRE_HOME -> lifecycleScope.launch { scrollToPage(0) }
             GestureAction.OPEN_MULTI_CENTER -> openMultiCenter()
-            GestureAction.OPEN_SETTINGS -> showSettings = true
+            GestureAction.OPEN_SETTINGS -> {
+                openVolumeTab = false
+                showSettings = true
+            }
             GestureAction.TAKE_SCREENSHOT -> LauncherAccessibilityService.takeScreenshot()
             GestureAction.LOCK_SCREEN -> LauncherAccessibilityService.lockScreen()
             GestureAction.EXPAND_NOTIFICATIONS -> LauncherAccessibilityService.expandNotifications(this)

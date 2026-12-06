@@ -82,6 +82,7 @@ private val PresetSeedColors = listOf(
  */
 @Composable
 fun SettingsScreen(
+    startOnVolume: Boolean,
     settings: LauncherSettingsState,
     previewApp: AppInfo?,
     onUpdateSettings: ((LauncherSettingsState) -> LauncherSettingsState) -> Unit,
@@ -94,7 +95,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
-    var activeTab by remember { mutableStateOf(SettingsTab.APPEARANCE) }
+    var activeTab by remember { mutableStateOf(if (startOnVolume) SettingsTab.VOLUME_CONTROL else SettingsTab.APPEARANCE) }
     var showSeedPicker by rememberSaveable { mutableStateOf(false) }
     var showIconSizePreview by rememberSaveable { mutableStateOf(false) }
 

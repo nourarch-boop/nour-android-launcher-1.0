@@ -197,6 +197,7 @@ internal fun LauncherRootScreen(
     onClearRecentApps: () -> Unit,
     onCloseMultiCenter: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenVolumeSettings: () -> Unit,
     onCleanRam: () -> Unit,
     ramRefreshTick: Int
 ) {
@@ -615,7 +616,8 @@ internal fun LauncherRootScreen(
                         onRequestSoundBars = onRequestSoundBars,
                         onVolumeChange = onHomeVolumeChange,
                         onToggleMute = onHomeToggleMute,
-                        onKnobBounds = { volumeKnobBounds = it }
+                        onKnobBounds = { volumeKnobBounds = it },
+                        onOpenSettings = onOpenVolumeSettings
                     )
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
