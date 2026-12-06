@@ -93,6 +93,8 @@ import com.nour.launcher.feature.controlcenter.FloatingVolumeKnobHud
 import com.nour.launcher.feature.endpage.EndPageEP
 import com.nour.launcher.feature.multicenter.MultiCenterOverlay
 import com.nour.launcher.feature.prehome.PreHome00Page
+import com.nour.launcher.feature.prehome.WorkspaceWidgetPicker
+import com.nour.launcher.feature.prehome.addWidgetOnLongPress
 import com.nour.launcher.feature.search.AppDrawerOverlay
 import com.nour.launcher.feature.search.LauncherAppSearchIndex
 import com.nour.launcher.feature.search.UniversalSearchOverlay
@@ -115,6 +117,7 @@ fun LauncherRootScreen(
     homeItems: List<WorkspaceItemEntity>,
     dockItems: List<WorkspaceItemEntity>,
     preHomeWidgets: List<WorkspaceItemEntity>,
+    homeWidgets: List<WorkspaceItemEntity>,
     speed: NetworkSpeedSample,
     monthlyUsage: MonthlyDataUsage,
     hwState: HardwareControlState,
@@ -140,7 +143,7 @@ fun LauncherRootScreen(
     onAddHomePage: () -> Unit,
     onRemoveLastHomePage: () -> Unit,
     onGestureAction: (GestureAction, suspend (Int) -> Unit) -> Unit,
-    onRequestAddWidget: (AppWidgetProviderInfo) -> Unit,
+    onRequestAddWidget: (AppWidgetProviderInfo, homePage: Int?) -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     onRequestUsagePermission: () -> Unit,
     onRefreshHwState: () -> Unit,
@@ -171,6 +174,8 @@ fun LauncherRootScreen(
     val appsByKey = remember(apps) { apps.associateBy { it.key } }
     val searchIndex = remember(apps) { LauncherAppSearchIndex(apps) }
     val homeItemsByPage = remember(homeItems) { homeItems.groupBy { it.pageIndex } }
+    val homeWidgetsByPage = remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } }
+    var widgetPickerPage by remember { mutableStateOf<Int?>(null) }
     var pendingDropApp by remember { mutableStateOf<AppInfo?>(null) }
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -293,6 +298,7 @@ fun LauncherRootScreen(
             popupEntity = null
             activeDragApp = null
             activeDragEntity = null
+            widgetPickerPage = null
             pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
         }
     }
@@ -422,12 +428,13 @@ fun LauncherRootScreen(
                             monthlyCapGb = settings.monthlyDataCapGb,
                             widgetItems = preHomeWidgets,
                             widgetController = widgetController,
-                            onRequestAddWidget = onRequestAddWidget,
+                            onShowWidgetPicker = { widgetPickerPage = 0 },
                             onRemoveWidget = onRemoveWidget,
                             onRequestUsagePermission = onRequestUsagePermission
                         )
 
                         page == epVisualPage -> EndPageEP(
+                            modifier = Modifier.addWidgetOnLongPress { widgetPickerPage = homePageCount },
                             apps = apps,
                             settings = settings,
                             onLaunchApp = onLaunchApp,
@@ -480,6 +487,10 @@ fun LauncherRootScreen(
                                 appsByKey = appsByKey,
                                 settings = settings,
                                 speed = speed,
+                                widgets = homeWidgetsByPage[homeIdx].orEmpty(),
+                                widgetController = widgetController,
+                                onShowWidgetPicker = { widgetPickerPage = page },
+                                onRemoveWidget = onRemoveWidget,
                                 pendingDropApp = pendingDropApp,
                                 movingHomeItem = movingHomeItem,
                                 onDropOnCell = { point ->
@@ -626,6 +637,21 @@ fun LauncherRootScreen(
                         .background(Color.White.copy(alpha = 0.55f))
                 )
             }
+        }
+
+        widgetPickerPage?.let { destination ->
+            WorkspaceWidgetPicker(
+                title = if (destination == 0) "Add widget to 00 Page" else "Add widget to Home $destination",
+                widgetController = widgetController,
+                onDismiss = { widgetPickerPage = null },
+                onSelect = { provider ->
+                    widgetPickerPage = null
+                    scope.launch {
+                        if (pagerState.currentPage != destination) pagerState.scrollToPage(destination)
+                        onRequestAddWidget(provider, destination.takeIf { it > 0 }?.minus(1))
+                    }
+                }
+            )
         }
 
         // Center Dock App Drawer (Instant-Focus Search + Most Recent + All Apps)

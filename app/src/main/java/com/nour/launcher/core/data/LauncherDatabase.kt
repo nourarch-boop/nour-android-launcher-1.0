@@ -16,6 +16,7 @@ object WorkspaceContainer {
     const val HOME = -100
     const val DOCK = -101
     const val PRE_HOME_00 = -102
+    const val HOME_WIDGET = -103
 }
 
 @Entity(tableName = "workspace_items")

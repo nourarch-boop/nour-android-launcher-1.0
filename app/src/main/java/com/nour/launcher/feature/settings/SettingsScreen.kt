@@ -17,16 +17,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,10 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nour.launcher.core.model.AppInfo
 import com.nour.launcher.core.model.DockStyle
 import com.nour.launcher.core.model.GestureAction
 import com.nour.launcher.core.model.GestureTrigger
@@ -46,6 +53,7 @@ import com.nour.launcher.core.model.HomeStylePreset
 import com.nour.launcher.core.model.IconShape
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.PageTransitionEffect
+import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.core.ui.LocalNourColorPlate
 import com.nour.launcher.core.ui.NourRotaryKnob
 import com.nour.launcher.core.ui.NourToggleKnob
@@ -73,6 +81,7 @@ private val PresetSeedColors = listOf(
 @Composable
 fun SettingsScreen(
     settings: LauncherSettingsState,
+    previewApp: AppInfo?,
     onUpdateSettings: ((LauncherSettingsState) -> LauncherSettingsState) -> Unit,
     onSetGesture: (GestureTrigger, GestureAction) -> Unit,
     onOpenPermissionsWizard: () -> Unit,
@@ -82,6 +91,21 @@ fun SettingsScreen(
     val plate = LocalNourColorPlate.current
     var activeTab by remember { mutableStateOf(SettingsTab.APPEARANCE) }
     var showSeedPicker by rememberSaveable { mutableStateOf(false) }
+    var showIconSizePreview by rememberSaveable { mutableStateOf(false) }
+
+    if (showIconSizePreview) {
+        IconSizePreviewDialog(
+            settings = settings,
+            previewApp = previewApp,
+            onDismiss = { showIconSizePreview = false },
+            onApply = { width, height, locked ->
+                onUpdateSettings {
+                    it.copy(iconWidthPx = width, iconHeightPx = height, lockIconAspectRatio = locked)
+                }
+                showIconSizePreview = false
+            }
+        )
+    }
 
     if (showSeedPicker) {
         SeedColorPickerDialog(
@@ -235,44 +259,10 @@ fun SettingsScreen(
                     }
 
                     item {
-                        SettingsCard("Icon Size (Pixels X × Y) — Knob Control") {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                KnobControlRow(
-                                    title = "Icon Width (X)",
-                                    valueLabel = "${settings.iconWidthPx} px",
-                                    fraction = ((settings.iconWidthPx - 72f) / (240f - 72f)).coerceIn(0f, 1f),
-                                    onFractionChange = { f ->
-                                        val px = (72 + f * (240 - 72)).roundToInt()
-                                        onUpdateSettings { s ->
-                                            if (s.lockIconAspectRatio) s.copy(iconWidthPx = px, iconHeightPx = px)
-                                            else s.copy(iconWidthPx = px)
-                                        }
-                                    }
-                                )
-                                KnobControlRow(
-                                    title = "Icon Height (Y)",
-                                    valueLabel = "${settings.iconHeightPx} px",
-                                    fraction = ((settings.iconHeightPx - 72f) / (240f - 72f)).coerceIn(0f, 1f),
-                                    onFractionChange = { f ->
-                                        val px = (72 + f * (240 - 72)).roundToInt()
-                                        onUpdateSettings { s ->
-                                            if (s.lockIconAspectRatio) s.copy(iconWidthPx = px, iconHeightPx = px)
-                                            else s.copy(iconHeightPx = px)
-                                        }
-                                    }
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Lock X × Y Aspect Ratio", color = Color.White, fontSize = 13.sp)
-                                    NourToggleKnob(
-                                        checked = settings.lockIconAspectRatio,
-                                        onCheckedChange = { locked -> onUpdateSettings { it.copy(lockIconAspectRatio = locked) } },
-                                        size = 44.dp
-                                    )
-                                }
+                        SettingsCard("Icon Size") {
+                            Text("${settings.iconWidthPx} × ${settings.iconHeightPx} px", color = plate.onSmoked)
+                            OutlinedButton(onClick = { showIconSizePreview = true }) {
+                                Text("Preview and adjust", color = plate.onSmoked)
                             }
                         }
                     }
@@ -457,6 +447,90 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun IconSizePreviewDialog(
+    settings: LauncherSettingsState,
+    previewApp: AppInfo?,
+    onDismiss: () -> Unit,
+    onApply: (width: Int, height: Int, locked: Boolean) -> Unit
+) {
+    var width by rememberSaveable { mutableIntStateOf(settings.iconWidthPx) }
+    var height by rememberSaveable { mutableIntStateOf(settings.iconHeightPx) }
+    var locked by rememberSaveable { mutableStateOf(settings.lockIconAspectRatio) }
+    val plate = LocalNourColorPlate.current
+    val previewHeight = with(LocalDensity.current) { 240.toDp() } + 40.dp
+    val squareSize = minOf(width, height)
+    val visibleSize = if (settings.homeStylePreset == HomeStylePreset.CLEAN_CLASSIC) {
+        "$squareSize × $squareSize px"
+    } else {
+        "$width × $height px"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Icon size preview") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .height(previewHeight)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(plate.smokedSurface),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    FramelessAppIcon(
+                        drawable = previewApp?.icon,
+                        contentDescription = "Sample Home icon",
+                        widthPx = width,
+                        heightPx = height,
+                        iconShape = settings.iconShape,
+                        homeStyle = settings.homeStylePreset,
+                        accentColor = plate.seed
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Text(visibleSize, color = plate.onSmoked, fontSize = 12.sp)
+                }
+                KnobControlRow(
+                    title = "Icon Width (X)",
+                    valueLabel = "$width px",
+                    fraction = ((width - 72f) / 168f).coerceIn(0f, 1f),
+                    onFractionChange = { fraction ->
+                        width = (72 + fraction * 168).roundToInt()
+                        if (locked) height = width
+                    }
+                )
+                KnobControlRow(
+                    title = "Icon Height (Y)",
+                    valueLabel = "$height px",
+                    fraction = ((height - 72f) / 168f).coerceIn(0f, 1f),
+                    onFractionChange = { fraction ->
+                        height = (72 + fraction * 168).roundToInt()
+                        if (locked) width = height
+                    }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Lock X × Y aspect ratio", fontSize = 13.sp)
+                    NourToggleKnob(checked = locked, onCheckedChange = { locked = it }, size = 44.dp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onApply(width, height, locked) }) { Text("Apply") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

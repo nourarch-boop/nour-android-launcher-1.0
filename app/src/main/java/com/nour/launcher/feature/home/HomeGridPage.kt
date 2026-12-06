@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -71,7 +73,10 @@ import com.nour.launcher.core.model.DockStyle
 import com.nour.launcher.core.model.HomeStylePreset
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.NetworkSpeedSample
+import com.nour.launcher.core.system.LauncherAppWidgetController
 import com.nour.launcher.core.ui.FramelessAppIcon
+import com.nour.launcher.feature.prehome.WorkspaceWidgetCard
+import com.nour.launcher.feature.prehome.addWidgetOnLongPress
 import com.nour.launcher.core.ui.LocalNourColorPlate
 import com.nour.launcher.core.ui.NourToggleKnob
 import java.time.LocalDate
@@ -93,6 +98,10 @@ fun HomeGridPage(
     appsByKey: Map<String, AppInfo>,
     settings: LauncherSettingsState,
     speed: NetworkSpeedSample,
+    widgets: List<WorkspaceItemEntity>,
+    widgetController: LauncherAppWidgetController,
+    onShowWidgetPicker: () -> Unit,
+    onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     pendingDropApp: AppInfo?,
     movingHomeItem: WorkspaceItemEntity?,
     onDropOnCell: (Offset) -> Unit,
@@ -132,7 +141,22 @@ fun HomeGridPage(
             Spacer(Modifier.height(8.dp))
         }
 
-        // 100% Freeform Icon Canvas (ZERO grid restrictions; faint reference lines shown only while moving/placing)
+        if (widgets.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth().height(180.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(widgets, key = { it.id }) { widget ->
+                    WorkspaceWidgetCard(
+                        widget, widgetController, onRemoveWidget,
+                        modifier = Modifier.fillParentMaxWidth()
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // Freeform Icon Canvas (ZERO grid restrictions; faint reference lines shown only while moving/placing)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -167,6 +191,10 @@ fun HomeGridPage(
                     color = Color.White,
                     modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f)
                 )
+            }
+
+            if (!isPlacing && !isRootDragging) {
+                Box(Modifier.matchParentSize().addWidgetOnLongPress(onShowWidgetPicker))
             }
 
             // Show the faint grid while dragging or placing.

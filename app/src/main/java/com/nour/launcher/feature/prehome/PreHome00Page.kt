@@ -1,7 +1,5 @@
 package com.nour.launcher.feature.prehome
 
-import android.appwidget.AppWidgetProviderInfo
-import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,29 +19,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.MonthlyDataUsage
 import com.nour.launcher.core.model.NetworkSpeedSample
@@ -57,7 +45,6 @@ import java.time.format.DateTimeFormatter
  * - Default top hero card: Date, Live Download/Upload Speed, and Monthly Data Cycle (Day 1 - 30)
  * - Unlimited additional user-added Android AppWidgets via "+ Add Widget" bottom sheet
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PreHome00Page(
     speed: NetworkSpeedSample,
@@ -65,16 +52,15 @@ fun PreHome00Page(
     monthlyCapGb: Float,
     widgetItems: List<WorkspaceItemEntity>,
     widgetController: LauncherAppWidgetController,
-    onRequestAddWidget: (AppWidgetProviderInfo) -> Unit,
+    onShowWidgetPicker: () -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     onRequestUsagePermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
-    var showPicker by remember { mutableStateOf(false) }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().addWidgetOnLongPress(onShowWidgetPicker),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -90,38 +76,7 @@ fun PreHome00Page(
 
         // 2. Unlimited User-Added Stacked Android AppWidgets
         items(widgetItems, key = { it.id }) { item ->
-            val widgetId = item.appWidgetId ?: return@items
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(item.heightDp.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(plate.smokedSurface)
-                    .border(1.dp, plate.cardBorder, RoundedCornerShape(26.dp))
-                    .padding(10.dp)
-            ) {
-                AndroidView(
-                    factory = {
-                        val hostView = widgetController.getOrCreateView(widgetId)
-                        (hostView?.parent as? ViewGroup)?.removeView(hostView)
-                        hostView ?: android.view.View(it)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-                IconButton(
-                    onClick = { onRemoveWidget(item) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Remove Widget",
-                        tint = Color.White.copy(alpha = 0.55f),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+            WorkspaceWidgetCard(item, widgetController, onRemoveWidget)
         }
 
         // 3. "+ Add Widget" Pill at bottom of 00 Page
@@ -137,7 +92,7 @@ fun PreHome00Page(
                         .clip(RoundedCornerShape(50))
                         .background(plate.smokedSurfaceHigh)
                         .border(1.dp, plate.cardBorder, RoundedCornerShape(50))
-                        .clickable { showPicker = true }
+                        .clickable(onClick = onShowWidgetPicker)
                         .padding(horizontal = 20.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -149,64 +104,6 @@ fun PreHome00Page(
         }
     }
 
-    if (showPicker) {
-        val context = LocalContext.current
-        var query by remember { mutableStateOf("") }
-        val providers = remember { widgetController.installedProviders() }
-        val filtered = remember(query, providers) {
-            if (query.isBlank()) providers
-            else providers.filter { it.loadLabel(context.packageManager).contains(query, ignoreCase = true) }
-        }
-
-        ModalBottomSheet(
-            onDismissRequest = { showPicker = false },
-            containerColor = Color(0xFF10171C)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
-            ) {
-                Text("Add Widget to 00 Page", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search installed widgets...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(12.dp))
-                LazyColumn(
-                    modifier = Modifier.height(380.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(filtered, key = { it.provider.flattenToString() }) { info ->
-                        val label = info.loadLabel(context.packageManager)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .clickable {
-                                    showPicker = false
-                                    onRequestAddWidget(info)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                Text(info.provider.packageName, color = Color(0xFF94A3B8), fontSize = 11.sp)
-                            }
-                            Text("+ Add", color = plate.seed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

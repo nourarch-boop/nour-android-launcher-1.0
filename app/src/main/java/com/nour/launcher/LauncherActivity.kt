@@ -70,6 +70,7 @@ class LauncherActivity : ComponentActivity() {
     private var recentApps by mutableStateOf<List<RecentAppCard>>(emptyList())
     private var volumeDismissJob: Job? = null
     private var pendingWidgetId: Int = -1
+    private var pendingWidgetHomePage: Int? = null
 
     private val runtimePermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -83,11 +84,12 @@ class LauncherActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == RESULT_OK && pendingWidgetId != -1) {
-            saveBoundPreHomeWidget(pendingWidgetId)
+            saveBoundWidget(pendingWidgetId, pendingWidgetHomePage)
         } else if (pendingWidgetId != -1) {
             app.widgetController.deleteWidget(pendingWidgetId)
         }
         pendingWidgetId = -1
+        pendingWidgetHomePage = null
     }
 
     private val uninstallApp = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -116,6 +118,8 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingWidgetId = savedInstanceState?.getInt("pending_widget_id", -1) ?: -1
+        pendingWidgetHomePage = savedInstanceState?.getInt("pending_widget_home_page", -1)?.takeIf { it >= 0 }
         enableEdgeToEdge()
         enableHighRefreshRate()
         app = application as NourLauncherApp
@@ -136,6 +140,7 @@ class LauncherActivity : ComponentActivity() {
             val homeItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME).collectAsState(initial = emptyList())
             val dockItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.DOCK).collectAsState(initial = emptyList())
             val preHomeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.PRE_HOME_00).collectAsState(initial = emptyList())
+            val homeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME_WIDGET).collectAsState(initial = emptyList())
             val speed by app.speedMonitor.observeSpeed(1000L).collectAsState(initial = NetworkSpeedSample())
             val mediaState by LauncherNotificationListener.mediaState.collectAsState()
 
@@ -166,6 +171,7 @@ class LauncherActivity : ComponentActivity() {
                     showSettings -> {
                         SettingsScreen(
                             settings = settings,
+                            previewApp = apps.firstOrNull { it.packageName == "com.android.settings" } ?: apps.firstOrNull(),
                             onUpdateSettings = { transform ->
                                 lifecycleScope.launch { app.preferences.updateSettings(transform) }
                             },
@@ -188,6 +194,7 @@ class LauncherActivity : ComponentActivity() {
                             homeItems = homeItems,
                             dockItems = dockItems,
                             preHomeWidgets = preHomeWidgets,
+                            homeWidgets = homeWidgets,
                             speed = speed,
                             monthlyUsage = monthlyUsage,
                             hwState = hwState,
@@ -291,7 +298,7 @@ class LauncherActivity : ComponentActivity() {
                                 }
                             },
                             onGestureAction = { action, scrollToPage -> handleGestureAction(action, scrollToPage) },
-                            onRequestAddWidget = { info -> requestBindPreHomeWidget(info) },
+                            onRequestAddWidget = ::requestBindWidget,
                             onRemoveWidget = { item ->
                                 lifecycleScope.launch {
                                     item.appWidgetId?.let { app.widgetController.deleteWidget(it) }
@@ -558,31 +565,46 @@ class LauncherActivity : ComponentActivity() {
         app.permissions.intentFor(item.id)?.let { roleAndSettingsLauncher.launch(it) }
     }
 
-    private fun requestBindPreHomeWidget(info: AppWidgetProviderInfo) {
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("pending_widget_id", pendingWidgetId)
+        outState.putInt("pending_widget_home_page", pendingWidgetHomePage ?: -1)
+    }
+
+    private fun requestBindWidget(info: AppWidgetProviderInfo, homePage: Int?) {
+        if (pendingWidgetId != -1) return
         val widgetId = app.widgetController.appWidgetHost.allocateAppWidgetId()
-        val allowed = app.widgetController.appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider)
-        if (allowed) {
-            saveBoundPreHomeWidget(widgetId)
-        } else {
-            pendingWidgetId = widgetId
-            val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+        try {
+            val allowed = app.widgetController.appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider)
+            if (allowed) {
+                saveBoundWidget(widgetId, homePage)
+            } else {
+                pendingWidgetId = widgetId
+                pendingWidgetHomePage = homePage
+                bindWidgetLauncher.launch(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                })
             }
-            bindWidgetLauncher.launch(bindIntent)
+        } catch (_: ActivityNotFoundException) {
+            pendingWidgetId = -1
+            pendingWidgetHomePage = null
+            app.widgetController.deleteWidget(widgetId)
+            Toast.makeText(this, "Android couldn't open widget setup", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun saveBoundPreHomeWidget(widgetId: Int) {
+    private fun saveBoundWidget(widgetId: Int, homePage: Int?) {
         lifecycleScope.launch {
-            val count = app.database.workspaceDao().countInContainer(WorkspaceContainer.PRE_HOME_00)
-            app.database.workspaceDao().upsert(
+            val dao = app.database.workspaceDao()
+            val order = if (homePage == null) dao.countInContainer(WorkspaceContainer.PRE_HOME_00) + 1 else 0
+            dao.upsert(
                 WorkspaceItemEntity(
                     type = "WIDGET",
-                    container = WorkspaceContainer.PRE_HOME_00,
-                    pageIndex = count + 1,
+                    container = if (homePage == null) WorkspaceContainer.PRE_HOME_00 else WorkspaceContainer.HOME_WIDGET,
+                    pageIndex = homePage ?: order,
                     cellX = 0,
-                    cellY = count + 1,
+                    cellY = order,
                     appWidgetId = widgetId,
                     heightDp = 180
                 )
