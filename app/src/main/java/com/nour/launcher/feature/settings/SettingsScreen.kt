@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nour.launcher.core.model.AppInfo
@@ -62,7 +63,8 @@ import kotlin.math.roundToInt
 private enum class SettingsTab(val title: String) {
     APPEARANCE("Appearance"),
     PAGE_CONTROL("Page Control"),
-    GESTURES("Gestures")
+    GESTURES("Gestures"),
+    VOLUME_CONTROL("Volume Control")
 }
 
 private val PresetSeedColors = listOf(
@@ -85,6 +87,8 @@ fun SettingsScreen(
     onUpdateSettings: ((LauncherSettingsState) -> LauncherSettingsState) -> Unit,
     onSetGesture: (GestureTrigger, GestureAction) -> Unit,
     onOpenPermissionsWizard: () -> Unit,
+    soundBarsAllowed: Boolean,
+    onRequestSoundBars: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -165,7 +169,8 @@ fun SettingsScreen(
                         text = tab.title,
                         color = if (selected) Color(0xFF06130E) else Color.White,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -453,6 +458,16 @@ fun SettingsScreen(
                         }
                     }
                 }
+                SettingsTab.VOLUME_CONTROL -> item {
+                    VolumeControlSettingsPanel(
+                        settings = settings.volumeControl,
+                        soundBarsAllowed = soundBarsAllowed,
+                        onRequestSoundBars = onRequestSoundBars,
+                        onUpdate = { transform ->
+                            onUpdateSettings { it.copy(volumeControl = transform(it.volumeControl)) }
+                        }
+                    )
+                }
             }
         }
     }
@@ -543,7 +558,7 @@ private fun IconSizePreviewDialog(
 }
 
 @Composable
-private fun SettingsCard(
+internal fun SettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {
@@ -584,7 +599,7 @@ private fun SelectableRow(
 }
 
 @Composable
-private fun KnobControlRow(
+internal fun KnobControlRow(
     title: String,
     valueLabel: String,
     fraction: Float,

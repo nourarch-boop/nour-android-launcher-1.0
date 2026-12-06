@@ -62,7 +62,8 @@ private fun parseSeedArgb(text: String): Long? {
 internal fun SeedColorPickerDialog(
     initialArgb: Long,
     onApply: (Long) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    title: String = "Color Plate Seed"
 ) {
     val initialHsv = remember(initialArgb) {
         FloatArray(3).also { AndroidColor.colorToHSV(initialArgb.toInt(), it) }
@@ -85,7 +86,7 @@ internal fun SeedColorPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Color Plate Seed") },
+        title = { Text(title) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

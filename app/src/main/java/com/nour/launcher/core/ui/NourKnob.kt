@@ -17,14 +17,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -219,7 +224,12 @@ fun NourRotaryKnob(
     showTicks: Boolean = true,
     accentColor: Color = LocalNourColorPlate.current.seed,
     onDragStateChange: (Boolean) -> Unit = {},
-    onPress: (() -> Unit)? = null
+    onPress: (() -> Unit)? = null,
+    dragRange: Dp = 360.dp,
+    dialTrackColor: Color? = null,
+    dialLabelStyle: Int? = null,
+    haloColor: Color? = null,
+    wheelStep: Float = 0f
 ) {
     val clamped = value.coerceIn(0f, 1f)
     val haptic = LocalHapticFeedback.current
@@ -231,8 +241,8 @@ fun NourRotaryKnob(
     Canvas(
         modifier = modifier
             .size(size)
-            .pointerInput(steps, canPress) {
-                val fullSweepPx = 360f * density
+            .pointerInput(steps, canPress, dragRange) {
+                val fullSweepPx = dragRange.toPx().coerceAtLeast(1f)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var dragging = !canPress
@@ -272,31 +282,91 @@ fun NourRotaryKnob(
                     }
                 }
             }
+            .then(if (wheelStep == 0f) Modifier else Modifier.pointerInput(wheelStep) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type != PointerEventType.Scroll) continue
+                        val change = event.changes.firstOrNull() ?: continue
+                        val delta = change.scrollDelta.y
+                        if (delta != 0f) {
+                            latestValueChange((latestValue - wheelStep * delta).coerceIn(0f, 1f))
+                            change.consume()
+                        }
+                    }
+                }
+            })
             .then(if (onPress != null) Modifier.clickable(onClick = onPress) else Modifier)
     ) {
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val outerR = this.size.minDimension / 2f
-        val puckR = if (showTicks) outerR * 0.74f else outerR * 0.84f
+        val puckR = when {
+            dialTrackColor != null -> outerR * .60f
+            showTicks -> outerR * .74f
+            else -> outerR * .84f
+        }
+
+        if (haloColor != null) {
+            val center = Offset(cx, cy)
+            drawCircle(
+                Brush.radialGradient(
+                    .48f to Color.Transparent, .71f to haloColor.copy(alpha = .46f),
+                    1f to Color.Transparent, center = center, radius = outerR
+                ),
+                radius = outerR,
+                center = center
+            )
+        }
 
         if (showTicks) {
+            if (dialTrackColor != null) {
+                val trackRadius = outerR * if (dialLabelStyle == 1) .83f else .95f
+                drawArc(
+                    color = dialTrackColor,
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    topLeft = Offset(cx - trackRadius, cy - trackRadius),
+                    size = Size(trackRadius * 2f, trackRadius * 2f),
+                    style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
             val tickCount = 27
             val litCount = (clamped * tickCount).roundToInt()
             for (i in 0..tickCount) {
                 val deg = -135f + (i.toFloat() / tickCount) * 270f
                 val rad = Math.toRadians((deg - 90f).toDouble())
-                val r1 = outerR * 0.85f
-                val r2 = if (i % 9 == 0) outerR * 0.98f else outerR * 0.93f
+                val r1 = outerR * if (dialLabelStyle == 1) .73f else if (dialTrackColor == null) .85f else .82f
+                val r2 = outerR * if (dialLabelStyle == 1) .79f else if (dialTrackColor != null) .90f else if (i % 9 == 0) .98f else .93f
                 val start = Offset(cx + (r1 * cos(rad)).toFloat(), cy + (r1 * sin(rad)).toFloat())
                 val end = Offset(cx + (r2 * cos(rad)).toFloat(), cy + (r2 * sin(rad)).toFloat())
                 val isLit = i <= litCount && clamped > 0.01f
                 drawLine(
-                    color = if (isLit) accentColor else Color.White.copy(alpha = 0.24f),
+                    color = dialTrackColor ?: if (isLit) accentColor else Color.White.copy(alpha = 0.24f),
                     start = start,
                     end = end,
                     strokeWidth = if (i % 9 == 0) 2.2f else 1.3f,
                     cap = StrokeCap.Round
                 )
+            }
+            if (dialLabelStyle != null && dialTrackColor != null) {
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = dialTrackColor.toArgb()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    textSize = 4.dp.toPx()
+                }
+                val radius = outerR * if (dialLabelStyle == 1) .94f else .71f
+                for (index in 0..5) {
+                    val angle = index * 54f - 225f
+                    val rad = Math.toRadians(angle.toDouble())
+                    val x = cx + (radius * cos(rad)).toFloat()
+                    val y = cy + (radius * sin(rad)).toFloat()
+                    val label = if (dialLabelStyle == 2) index * 2 else index * 20
+                    rotate(if (dialLabelStyle == 3) angle + 90f else 0f, Offset(x, y)) {
+                        drawIntoCanvas { it.nativeCanvas.drawText(label.toString(), x, y - (paint.ascent() + paint.descent()) / 2f, paint) }
+                    }
+                }
             }
         }
 

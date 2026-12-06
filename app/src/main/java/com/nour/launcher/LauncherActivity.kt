@@ -78,6 +78,9 @@ class LauncherActivity : ComponentActivity() {
     private var ramRefreshTick by mutableStateOf(0)
     private var volumeHudVisible by mutableStateOf(false)
     private var volumeHudDragging by mutableStateOf(false)
+    private var soundBarsAllowed by mutableStateOf(false)
+    private var launcherResumed by mutableStateOf(false)
+    private var soundBarsPermissionBlocked = false
     private var hwState by mutableStateOf(HardwareControlState())
     private var monthlyUsage by mutableStateOf(MonthlyDataUsage())
     private var recentApps by mutableStateOf<List<RecentAppCard>>(emptyList())
@@ -95,6 +98,21 @@ class LauncherActivity : ComponentActivity() {
     ) { granted ->
         contactsPermissionBlocked = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)
         refreshPermissions()
+    }
+
+    private val soundBarsPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        soundBarsAllowed = granted
+        soundBarsPermissionBlocked = !granted && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun requestSoundBarsAccess() {
+        if (soundBarsPermissionBlocked) {
+            roleAndSettingsLauncher.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        } else {
+            soundBarsPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     private fun requestContactsAccess() {
@@ -254,6 +272,8 @@ class LauncherActivity : ComponentActivity() {
                     showSettings -> {
                         SettingsScreen(
                             settings = settings,
+                            soundBarsAllowed = soundBarsAllowed,
+                            onRequestSoundBars = ::requestSoundBarsAccess,
                             previewApp = apps.firstOrNull { it.packageName == "com.android.settings" } ?: apps.firstOrNull(),
                             onUpdateSettings = { transform ->
                                 lifecycleScope.launch { app.preferences.updateSettings(transform) }
@@ -298,6 +318,11 @@ class LauncherActivity : ComponentActivity() {
                             onRequestContactsAccess = ::requestContactsAccess,
                             drawerVisible = drawerVisible,
                             volumeHudVisible = volumeHudVisible,
+                            soundBarsAllowed = soundBarsAllowed,
+                            soundBarsActive = launcherResumed,
+                            onRequestSoundBars = ::requestSoundBarsAccess,
+                            onHomeVolumeChange = ::changeMediaVolume,
+                            onHomeToggleMute = ::toggleMediaMute,
                             multiCenterVisible = multiCenterVisible,
                             homePressTick = homePressTick,
                             widgetController = app.widgetController,
@@ -432,8 +457,7 @@ class LauncherActivity : ComponentActivity() {
                             },
                             onDismissAppDrawer = { drawerVisible = false },
                             onVolumeHudChange = { fraction ->
-                                app.hardwareBridge.setMusicVolume(fraction)
-                                hwState = app.hardwareBridge.readState()
+                                changeMediaVolume(fraction)
                                 wakeVolumeHud()
                             },
                             onVolumeHudDragChange = { dragging ->
@@ -441,8 +465,7 @@ class LauncherActivity : ComponentActivity() {
                                 if (!dragging) wakeVolumeHud() else volumeDismissJob?.cancel()
                             },
                             onToggleMute = {
-                                app.hardwareBridge.toggleMute()
-                                hwState = app.hardwareBridge.readState()
+                                toggleMediaMute()
                                 wakeVolumeHud()
                             },
                             onToggleVibrate = {
@@ -525,10 +548,27 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        launcherResumed = true
+        soundBarsAllowed = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         enableHighRefreshRate()
         refreshPermissions()
         hwState = app.hardwareBridge.readState()
         monthlyUsage = app.dataCycleMonitor.queryMonthlyCycle()
+    }
+
+    override fun onPause() {
+        launcherResumed = false
+        super.onPause()
+    }
+
+    private fun changeMediaVolume(fraction: Float) {
+        app.hardwareBridge.setMusicVolume(fraction)
+        hwState = app.hardwareBridge.readState()
+    }
+
+    private fun toggleMediaMute() {
+        app.hardwareBridge.toggleMute()
+        hwState = app.hardwareBridge.readState()
     }
 
     /**

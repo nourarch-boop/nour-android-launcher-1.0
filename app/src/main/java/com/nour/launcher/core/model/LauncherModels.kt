@@ -102,7 +102,8 @@ data class LauncherSettingsState(
     val speedOverlayYdp: Int = 6,
     val speedOverlayDraggable: Boolean = false,
     // Fully customizable gesture bindings
-    val gestureBindings: Map<GestureTrigger, GestureAction> = defaultGestureBindings()
+    val gestureBindings: Map<GestureTrigger, GestureAction> = defaultGestureBindings(),
+    val volumeControl: VolumeControlSettings = VolumeControlSettings()
 )
 
 fun defaultGestureBindings(): Map<GestureTrigger, GestureAction> = mapOf(

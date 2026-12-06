@@ -98,6 +98,7 @@ import com.nour.launcher.core.model.MonthlyDataUsage
 import com.nour.launcher.core.model.NetworkSpeedSample
 import com.nour.launcher.core.model.PageTransitionEffect
 import com.nour.launcher.core.model.RecentAppCard
+import com.nour.launcher.core.model.VolumeControlOption
 import com.nour.launcher.core.system.HardwareControlBridge
 import com.nour.launcher.core.system.HardwareControlState
 import com.nour.launcher.core.system.LauncherAppWidgetController
@@ -151,6 +152,11 @@ internal fun LauncherRootScreen(
     onRequestContactsAccess: () -> Unit,
     drawerVisible: Boolean,
     volumeHudVisible: Boolean,
+    soundBarsAllowed: Boolean,
+    soundBarsActive: Boolean,
+    onRequestSoundBars: () -> Unit,
+    onHomeVolumeChange: (Float) -> Unit,
+    onHomeToggleMute: () -> Unit,
     multiCenterVisible: Boolean,
     homePressTick: Int,
     widgetController: LauncherAppWidgetController,
@@ -239,6 +245,7 @@ internal fun LauncherRootScreen(
     val homeWorkspaceBounds = remember { mutableStateMapOf<Int, Rect>() }
     val homeCanvasBounds = remember { mutableStateMapOf<Int, Rect>() }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    var volumeKnobBounds by remember { mutableStateOf(Rect.Zero) }
     var rootWidthPx by remember { mutableStateOf(1080f) }
 
     // Frameless transparent 3-word popup state (Remove · Uninstall · Relocate)
@@ -515,6 +522,7 @@ internal fun LauncherRootScreen(
     }
 
     val topPullBoundary = WindowInsets.statusBars.getTop(density) + with(density) { 48.dp.toPx() }
+    val showHomeVolume = settings.volumeControl.enabled(VolumeControlOption.SHOW_CONTROL)
     val launcherGesturesBlocked = dockGroupVisible || favoritesOpen || resizingWidget || controlCenterVisible || searchVisible || drawerVisible ||
         isDraggingWorkspaceItem || movingHomeItem != null || pendingDropApp != null || popupApp != null
     BackHandler(dockGroupVisible) { dockGroupVisible = false }
@@ -533,6 +541,9 @@ internal fun LauncherRootScreen(
             .onSizeChanged { rootWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .launcherGestures(
                 topPullBoundaryPx = topPullBoundary,
+                excludedStartBounds = if (showHomeVolume && !launcherGesturesBlocked && !multiCenterVisible) {
+                    volumeKnobBounds.translate(-rootOrigin)
+                } else Rect.Zero,
                 fastSearchPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
                     pagerState.currentPage in 1..homePageCount &&
                     settings.gestureBindings[GestureTrigger.SWIPE_DOWN] == GestureAction.OPEN_SEARCH,
@@ -590,39 +601,52 @@ internal fun LauncherRootScreen(
                     delay(2000L)
                 }
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                horizontalAlignment = Alignment.End
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = "Control",
-                        color = plate.seed,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clickable { onOpenControlCenter() }
-                    )
-                    Text(
-                        text = "Settings",
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { onOpenSettings() }
+                if (showHomeVolume) {
+                    HomeVolumeControl(
+                        settings = settings.volumeControl,
+                        hardware = hwState,
+                        soundBarsAllowed = soundBarsAllowed,
+                        visualizerActive = soundBarsActive && !launcherGesturesBlocked &&
+                            !multiCenterVisible && widgetPickerPage == null,
+                        onRequestSoundBars = onRequestSoundBars,
+                        onVolumeChange = onHomeVolumeChange,
+                        onToggleMute = onHomeToggleMute,
+                        onKnobBounds = { volumeKnobBounds = it }
                     )
                 }
-                if (ramText.isNotEmpty()) {
-                    Text(
-                        text = ramText,
-                        color = plate.seed,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .clickable(onClickLabel = "Open memory cleanup", onClick = onCleanRam)
-                    )
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(
+                            text = "Control",
+                            color = plate.seed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onOpenControlCenter() }
+                        )
+                        Text(
+                            text = "Settings",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable { onOpenSettings() }
+                        )
+                    }
+                    if (ramText.isNotEmpty()) {
+                        Text(
+                            text = ramText,
+                            color = plate.seed,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .clickable(onClickLabel = "Open memory cleanup", onClick = onCleanRam)
+                        )
+                    }
                 }
             }
 

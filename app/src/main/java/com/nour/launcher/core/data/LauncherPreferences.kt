@@ -14,6 +14,8 @@ import com.nour.launcher.core.model.GestureTrigger
 import com.nour.launcher.core.model.HomeStylePreset
 import com.nour.launcher.core.model.IconShape
 import com.nour.launcher.core.model.LauncherSettingsState
+import com.nour.launcher.core.model.VolumeControlOption
+import com.nour.launcher.core.model.VolumeControlSettings
 import com.nour.launcher.core.model.PageTransitionEffect
 import com.nour.launcher.core.model.PaletteMood
 import com.nour.launcher.core.model.defaultGestureBindings
@@ -49,7 +51,13 @@ class LauncherPreferencesRepository(private val context: Context) {
         val SPEED_Y_DP = intPreferencesKey("speed_overlay_y_dp")
         val SPEED_DRAGGABLE = booleanPreferencesKey("speed_overlay_draggable")
         fun gestureKey(trigger: GestureTrigger) = stringPreferencesKey("gesture_${trigger.name}")
+        fun volumeKey(option: VolumeControlOption) = intPreferencesKey("volume_control_${option.name}")
     }
+
+    private fun readVolumeControl(prefs: androidx.datastore.preferences.core.Preferences): VolumeControlSettings =
+        VolumeControlSettings(VolumeControlOption.entries.mapNotNull { option ->
+            prefs[Keys.volumeKey(option)]?.takeIf { it != option.default }?.let { option to it }
+        }.toMap())
 
     val settingsFlow: Flow<LauncherSettingsState> = context.launcherDataStore.data.map { p ->
         val defaults = defaultGestureBindings()
@@ -88,7 +96,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             speedOverlayXdp = (p[Keys.SPEED_X_DP] ?: 10).coerceIn(0, 320),
             speedOverlayYdp = (p[Keys.SPEED_Y_DP] ?: 6).coerceIn(0, 140),
             speedOverlayDraggable = p[Keys.SPEED_DRAGGABLE] ?: false,
-            gestureBindings = bindings
+            gestureBindings = bindings,
+            volumeControl = readVolumeControl(p)
         )
     }
 
@@ -121,7 +130,8 @@ class LauncherPreferencesRepository(private val context: Context) {
                 cycleStartDay = p[Keys.CYCLE_START_DAY] ?: 1,
                 speedOverlayXdp = (p[Keys.SPEED_X_DP] ?: 10).coerceIn(0, 320),
                 speedOverlayYdp = (p[Keys.SPEED_Y_DP] ?: 6).coerceIn(0, 140),
-                speedOverlayDraggable = p[Keys.SPEED_DRAGGABLE] ?: false
+                speedOverlayDraggable = p[Keys.SPEED_DRAGGABLE] ?: false,
+                volumeControl = readVolumeControl(p)
             )
             val next = transform(current)
             p[Keys.ONBOARDING_DONE] = next.onboardingCompleted
@@ -147,6 +157,12 @@ class LauncherPreferencesRepository(private val context: Context) {
             p[Keys.SPEED_X_DP] = next.speedOverlayXdp.coerceIn(0, 320)
             p[Keys.SPEED_Y_DP] = next.speedOverlayYdp.coerceIn(0, 140)
             p[Keys.SPEED_DRAGGABLE] = next.speedOverlayDraggable
+            if (next.volumeControl != current.volumeControl) {
+                VolumeControlOption.entries.forEach { option ->
+                    val value = next.volumeControl[option]
+                    if (value == option.default) p.remove(Keys.volumeKey(option)) else p[Keys.volumeKey(option)] = value
+                }
+            }
         }
     }
 
