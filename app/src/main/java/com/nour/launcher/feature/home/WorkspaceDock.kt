@@ -1,7 +1,6 @@
 package com.nour.launcher.feature.home
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -251,14 +250,8 @@ internal fun WorkspaceDock(
                                         slot.app?.let { onAppMenu(slot.item, it, position) }
                                     }
                                 }
-                                val groupArmed = groupTarget != null && groupTarget == hover
-                                val shift = when {
-                                    groupArmed || sourceIndex == -1 -> 0f
-                                    index > sourceIndex && index <= destination -> -1f
-                                    index < sourceIndex && index >= destination -> 1f
-                                    else -> 0f
-                                }
-                                val previewShift by animateFloatAsState(shift, label = "Dock insertion")
+                                val grouping = hover == id
+                                val groupArmed = grouping && groupTarget == id
                                 Box(
                                     modifier = Modifier.size(slotWidth, 58.dp).zIndex(if (draggingId == id) 1f else 0f)
                                         .onGloballyPositioned { coordinates = it }
@@ -311,6 +304,13 @@ internal fun WorkspaceDock(
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    if (sourceIndex >= 0 && index == destination && index != sourceIndex && !grouping) {
+                                        Box(
+                                            Modifier.align(if (index < sourceIndex) Alignment.CenterStart else Alignment.CenterEnd)
+                                                .size(width = 2.dp, height = 26.dp)
+                                                .background(plate.seed, RoundedCornerShape(50))
+                                        )
+                                    }
                                     Box(
                                         Modifier.graphicsLayer {
                                             val dragging = draggingId == id
@@ -320,12 +320,15 @@ internal fun WorkspaceDock(
                                                     it.localToWindow(Offset(it.size.width / 2f, 0f)).x
                                                 }
                                                 pointerX - (centerX ?: pointerX)
-                                            } else previewShift * slotWidth.toPx()
-                                            alpha = if (dragging) .65f else 1f
+                                            } else 0f
+                                            translationY = if (dragging) -9.dp.toPx() else 0f
+                                            alpha = if (dragging) .50f else 1f
                                         }.then(
-                                            if (groupArmed && groupTarget == id) Modifier.border(
-                                                1.5.dp, DockGold, RoundedCornerShape(14.dp)
-                                            ) else Modifier
+                                            if (!grouping) Modifier else Modifier.border(
+                                                if (groupArmed) 2.dp else 1.dp,
+                                                DockGold.copy(alpha = if (groupArmed) 1f else .55f),
+                                                RoundedCornerShape(14.dp)
+                                            )
                                         ),
                                         contentAlignment = Alignment.Center
                                     ) {
