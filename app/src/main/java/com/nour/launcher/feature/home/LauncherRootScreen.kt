@@ -40,6 +40,9 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +66,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,6 +76,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -246,7 +252,8 @@ internal fun LauncherRootScreen(
     val density = LocalDensity.current
     val rootContext = LocalContext.current
     val recentSearchResults = remember(rootContext) { RecentSearchResults(rootContext) }
-    val maxWidgetHeight = maximumHomeWidgetHeight(LocalConfiguration.current.screenHeightDp)
+    val configuration = LocalConfiguration.current
+    val maxWidgetHeight = maximumHomeWidgetHeight(configuration.screenHeightDp)
 
     // 2x faster snappy 90 FPS page animation specs
     val pageScrollSpec = remember(settings.transitionDurationMs) {
@@ -512,6 +519,13 @@ internal fun LauncherRootScreen(
         isDraggingWorkspaceItem || movingHomeItem != null || pendingDropApp != null || popupApp != null
     BackHandler(dockGroupVisible) { dockGroupVisible = false }
 
+    fun closeMultiCenterToHome() {
+        onCloseMultiCenter()
+        if (pagerState.currentPage !in 1..homePageCount) {
+            scope.launch { pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec) }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -533,10 +547,7 @@ internal fun LauncherRootScreen(
                 // Pulling down while Multi Center is open always returns straight back to Desktop
                 if (multiCenterVisible) {
                     if (trigger == GestureTrigger.SWIPE_DOWN || trigger == GestureTrigger.TOP_RIGHT_SWIPE_DOWN) {
-                        onCloseMultiCenter()
-                        if (pagerState.currentPage !in 1..homePageCount) {
-                            scope.launch { pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec) }
-                        }
+                        closeMultiCenterToHome()
                     }
                     return@launcherGestures
                 }
@@ -790,7 +801,7 @@ internal fun LauncherRootScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (configuration.screenWidthDp < 360) 6.dp else 10.dp)
                 ) {
                     Text(
                         text = "00",
@@ -1022,13 +1033,18 @@ internal fun LauncherRootScreen(
             onResumeApp = onResumePackage,
             onDismissCard = onDismissRecentApp,
             onClearAll = onClearRecentApps,
-            onClose = {
-                onCloseMultiCenter()
-                if (pagerState.currentPage !in 1..homePageCount) {
-                    scope.launch { pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec) }
-                }
-            }
+            onClose = ::closeMultiCenterToHome
         )
+
+        if (!launcherGesturesBlocked && widgetPickerPage == null) {
+            MultiCenterShortcut(
+                open = multiCenterVisible,
+                onClick = if (multiCenterVisible) ::closeMultiCenterToHome else onOpenMultiCenter,
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 14.dp)
+            )
+        }
 
         if (movingHomeItem != null) {
                 Row(
@@ -1218,6 +1234,32 @@ internal fun LauncherRootScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MultiCenterShortcut(open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val plate = LocalNourColorPlate.current
+    val contrastingColor = if (plate.seed.luminance() >= .18f) Color(0xFF0A181A) else Color.White
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier.size(48.dp).clip(RoundedCornerShape(18.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier.size(38.dp)
+                .background(if (open) plate.seed else lerp(contrastingColor, plate.seed, .12f), shape)
+                .border(1.dp, plate.seed.copy(alpha = .60f), shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ContentCopy,
+                contentDescription = if (open) "Close Multi Center" else "Open Multi Center",
+                tint = if (open) contrastingColor else plate.seed,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
