@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -65,7 +67,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nour.launcher.core.model.AppInfo
@@ -85,6 +89,7 @@ import kotlinx.coroutines.delay
 internal fun UniversalSearchOverlay(
     visible: Boolean,
     searchIndex: LauncherAppSearchIndex,
+    recentResults: RecentSearchResults,
     canSearchContacts: Boolean,
     onRequestContactsAccess: () -> Unit,
     settings: LauncherSettingsState,
@@ -110,7 +115,14 @@ internal fun UniversalSearchOverlay(
         onDismiss()
     }
 
+    fun launchFromSearch(app: AppInfo) {
+        recentResults.record(SearchHistoryItem.App(app.key))
+        dismissSearch()
+        onLaunchApp(app)
+    }
+
     fun addToHome(app: AppInfo) {
+        recentResults.record(SearchHistoryItem.App(app.key))
         dismissSearch()
         onAddToHome(app)
     }
@@ -118,6 +130,7 @@ internal fun UniversalSearchOverlay(
     fun openContact(contact: SearchContact) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, contact.lookupUri))
+            recentResults.record(SearchHistoryItem.Contact(contact.lookupUri))
             dismissSearch()
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(context, "Couldn't open contact", Toast.LENGTH_SHORT).show()
@@ -125,6 +138,19 @@ internal fun UniversalSearchOverlay(
             Toast.makeText(context, "Couldn't open contact", Toast.LENGTH_SHORT).show()
         }
     }
+
+    @Composable
+    fun Modifier.dragSearchApp(app: AppInfo): Modifier = workspaceAppDrag(
+        app = app,
+        onTap = { launchFromSearch(app) },
+        onStart = { result, position ->
+            focusManager.clearFocus(force = true)
+            keyboard?.hide()
+            onStartDrag(result, position)
+        },
+        onMove = onMoveDrag,
+        onEnd = onEndDrag
+    )
 
     BackHandler(enabled = visible, onBack = dismissSearch)
 
@@ -135,8 +161,29 @@ internal fun UniversalSearchOverlay(
         // Keep the result under the pointer mounted until the drop is resolved.
         modifier = modifier.fillMaxSize().alpha(if (dragging) 0f else 1f)
     ) {
-        val results = remember(query, searchIndex) {
-            if (query.isBlank()) searchIndex.apps.take(12) else searchIndex.search(query)
+        val history = recentResults.items
+        val appByKey = remember(searchIndex) { searchIndex.apps.associateBy { it.key } }
+        var recentContacts by remember(visible, history, canSearchContacts) {
+            mutableStateOf<Map<Uri, SearchContact>>(emptyMap())
+        }
+        LaunchedEffect(visible, history, canSearchContacts, query.isBlank()) {
+            if (visible && canSearchContacts && query.isBlank()) {
+                recentContacts = contactSearch.resolveRecentContacts(history.filterIsInstance<SearchHistoryItem.Contact>().map { it.uri })
+            }
+        }
+        val recentItems = if (query.isBlank()) {
+            history.filter { item ->
+                when (item) {
+                    is SearchHistoryItem.App -> item.key in appByKey
+                    is SearchHistoryItem.Contact -> item.uri in recentContacts
+                }
+            }
+        } else emptyList()
+        val results = remember(query, searchIndex, history) {
+            if (query.isBlank()) {
+                val recentAppKeys = history.filterIsInstance<SearchHistoryItem.App>().map { it.key }.toSet()
+                searchIndex.apps.asSequence().filterNot { it.key in recentAppKeys }.take(12).toList()
+            } else searchIndex.search(query)
         }
         var contacts by remember(query, canSearchContacts) { mutableStateOf<List<SearchContact>>(emptyList()) }
         var searchingContacts by remember(query, canSearchContacts) {
@@ -192,8 +239,7 @@ internal fun UniversalSearchOverlay(
                         if (query.isNotBlank()) {
                             val app = results.firstOrNull()
                             if (app != null) {
-                                dismissSearch()
-                                onLaunchApp(app)
+                                launchFromSearch(app)
                             } else {
                                 contacts.firstOrNull()?.let(::openContact)
                             }
@@ -217,6 +263,46 @@ internal fun UniversalSearchOverlay(
                 contentPadding = PaddingValues(bottom = 16.dp),
                 userScrollEnabled = !dragging
             ) {
+                if (recentItems.isNotEmpty()) {
+                    item(key = "recent") {
+                        SearchSectionLabel("Recent")
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val width = ((maxWidth - 18.dp) / RecentSearchResults.LIMIT).coerceAtLeast(0.dp)
+                            val iconSize = minOf(50.dp, width)
+                            val pixels = with(LocalDensity.current) { iconSize.roundToPx().coerceAtLeast(1) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                recentItems.forEach { item ->
+                                    when (item) {
+                                        is SearchHistoryItem.App -> {
+                                            val app = appByKey[item.key] ?: return@forEach
+                                            RecentSearchTile(app.label, Modifier.width(width).dragSearchApp(app)) {
+                                                FramelessAppIcon(
+                                                    drawable = app.icon,
+                                                    contentDescription = app.label,
+                                                    widthPx = pixels,
+                                                    heightPx = pixels,
+                                                    iconShape = settings.iconShape,
+                                                    homeStyle = settings.homeStylePreset,
+                                                    accentColor = plate.seed
+                                                )
+                                            }
+                                        }
+                                        is SearchHistoryItem.Contact -> {
+                                            val contact = recentContacts[item.uri] ?: return@forEach
+                                            RecentSearchTile(
+                                                contact.name,
+                                                Modifier.width(width).clickable { openContact(contact) }
+                                            ) {
+                                                ContactAvatar(contact.thumbnailUri, contactSearch, iconSize)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (results.isNotEmpty()) item(key = "suggested_apps_heading") { SearchSectionLabel("Apps") }
+                }
                 if (!canSearchContacts && query.isNotBlank()) {
                     item(key = "contacts_permission") {
                         TextButton(onClick = onRequestContactsAccess) { Text("Allow contacts access") }
@@ -252,20 +338,7 @@ internal fun UniversalSearchOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .workspaceAppDrag(
-                                app = app,
-                                onTap = {
-                                    dismissSearch()
-                                    onLaunchApp(app)
-                                },
-                                onStart = { result, position ->
-                                    focusManager.clearFocus(force = true)
-                                    keyboard?.hide()
-                                    onStartDrag(result, position)
-                                },
-                                onMove = onMoveDrag,
-                                onEnd = onEndDrag
-                            )
+                            .dragSearchApp(app)
                             .padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -295,7 +368,7 @@ internal fun UniversalSearchOverlay(
 
 
 @Composable
-private fun ContactAvatar(thumbnailUri: Uri?, contactSearch: LauncherContactSearch) {
+private fun ContactAvatar(thumbnailUri: Uri?, contactSearch: LauncherContactSearch, size: Dp = 38.dp) {
     val plate = LocalNourColorPlate.current
     var photo by remember(thumbnailUri) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(thumbnailUri, contactSearch) {
@@ -303,7 +376,7 @@ private fun ContactAvatar(thumbnailUri: Uri?, contactSearch: LauncherContactSear
     }
 
     Box(
-        Modifier.size(38.dp).clip(CircleShape).background(plate.smokedSurface),
+        Modifier.size(size).clip(CircleShape).background(plate.smokedSurface),
         contentAlignment = Alignment.Center
     ) {
         val image = photo
@@ -312,6 +385,21 @@ private fun ContactAvatar(thumbnailUri: Uri?, contactSearch: LauncherContactSear
         } else {
             Icon(Icons.Rounded.Person, contentDescription = null, tint = plate.onSmokedMuted)
         }
+    }
+}
+
+@Composable
+private fun RecentSearchTile(name: String, modifier: Modifier, icon: @Composable () -> Unit) {
+    Column(
+        modifier.padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        icon()
+        Text(
+            name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+        )
     }
 }
 

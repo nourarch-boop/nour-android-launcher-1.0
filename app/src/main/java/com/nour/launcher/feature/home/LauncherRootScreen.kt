@@ -104,6 +104,8 @@ import com.nour.launcher.feature.prehome.addWidgetOnLongPress
 import com.nour.launcher.feature.prehome.maximumHomeWidgetHeight
 import com.nour.launcher.feature.search.AppDrawerOverlay
 import com.nour.launcher.feature.search.LauncherAppSearchIndex
+import com.nour.launcher.feature.search.RecentSearchResults
+import com.nour.launcher.feature.search.SearchHistoryItem
 import com.nour.launcher.feature.search.UniversalSearchOverlay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -219,6 +221,7 @@ internal fun LauncherRootScreen(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val rootContext = LocalContext.current
+    val recentSearchResults = remember(rootContext) { RecentSearchResults(rootContext) }
     val maxWidgetHeight = maximumHomeWidgetHeight(LocalConfiguration.current.screenHeightDp)
 
     // 2x faster snappy 90 FPS page animation specs
@@ -851,6 +854,7 @@ internal fun LauncherRootScreen(
         UniversalSearchOverlay(
             visible = searchVisible,
             searchIndex = searchIndex,
+            recentResults = recentSearchResults,
             canSearchContacts = canSearchContacts,
             onRequestContactsAccess = onRequestContactsAccess,
             settings = settings,
@@ -870,8 +874,10 @@ internal fun LauncherRootScreen(
                 val placed = finishRootDrag(didDrag?.takeIf { it }, allowDock = false)
                 searchDragActive = false
                 if (placed) {
+                    app?.let { recentSearchResults.record(SearchHistoryItem.App(it.key)) }
                     onDismissSearch()
                 } else if (didDrag == false && app != null) {
+                    recentSearchResults.record(SearchHistoryItem.App(app.key))
                     chooseHomeSpot(app)
                     onDismissSearch()
                 }

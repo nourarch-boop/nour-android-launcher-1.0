@@ -58,6 +58,25 @@ internal class LauncherContactSearch(private val resolver: ContentResolver) {
         }
     }
 
+    suspend fun resolveRecentContacts(uris: List<Uri>): Map<Uri, SearchContact> = withContext(Dispatchers.IO) {
+        val projection = arrayOf(Contacts.DISPLAY_NAME_PRIMARY, Contacts.PHOTO_THUMBNAIL_URI)
+        try {
+            buildMap {
+                for (uri in uris) {
+                    ensureActive()
+                    resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                        if (!cursor.moveToFirst()) return@use
+                        val name = cursor.getString(0)?.takeIf(String::isNotBlank) ?: return@use
+                        val photo = cursor.getString(1)?.let(Uri::parse)?.takeIf { it.scheme == "content" }
+                        put(uri, SearchContact(name, uri, photo))
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            emptyMap()
+        }
+    }
+
     suspend fun loadPhoto(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
         try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
