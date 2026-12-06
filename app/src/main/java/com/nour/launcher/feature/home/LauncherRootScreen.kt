@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
@@ -61,6 +63,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -72,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.nour.launcher.core.ui.FramelessAppIcon
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.AppInfo
@@ -95,6 +99,7 @@ import com.nour.launcher.feature.multicenter.MultiCenterOverlay
 import com.nour.launcher.feature.prehome.PreHome00Page
 import com.nour.launcher.feature.prehome.WorkspaceWidgetPicker
 import com.nour.launcher.feature.prehome.addWidgetOnLongPress
+import com.nour.launcher.feature.prehome.maximumHomeWidgetHeight
 import com.nour.launcher.feature.search.AppDrawerOverlay
 import com.nour.launcher.feature.search.LauncherAppSearchIndex
 import com.nour.launcher.feature.search.UniversalSearchOverlay
@@ -111,7 +116,7 @@ import kotlin.math.absoluteValue
  * Control Center overlay, Floating Volume Knob HUD, and -15° Multi Center.
  */
 @Composable
-fun LauncherRootScreen(
+internal fun LauncherRootScreen(
     settings: LauncherSettingsState,
     apps: List<AppInfo>,
     homeItems: List<WorkspaceItemEntity>,
@@ -143,8 +148,9 @@ fun LauncherRootScreen(
     onAddHomePage: () -> Unit,
     onRemoveLastHomePage: () -> Unit,
     onGestureAction: (GestureAction, suspend (Int) -> Unit) -> Unit,
-    onRequestAddWidget: (AppWidgetProviderInfo, homePage: Int?) -> Unit,
+    onRequestAddWidget: (AppWidgetProviderInfo, homePage: Int?, NewWidgetPosition?) -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
+    onMoveWidget: (WorkspaceItemEntity, Int, IntOffset, List<HomeIconMove>) -> Unit,
     onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
     onRequestUsagePermission: () -> Unit,
     onRefreshHwState: () -> Unit,
@@ -181,6 +187,7 @@ fun LauncherRootScreen(
     var dockPicker by remember { mutableStateOf(false) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
+    var activeWidgetDrag by remember { mutableStateOf<WidgetDrag?>(null) }
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
     var activeDragEntity by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var dragScreenPos by remember { mutableStateOf(Offset.Zero) }
@@ -189,6 +196,7 @@ fun LauncherRootScreen(
         val position = dragScreenPos + delta
         if (position.x.isFinite() && position.y.isFinite()) dragScreenPos = position
     }
+    val homeWorkspaceBounds = remember { mutableStateMapOf<Int, Rect>() }
     val homeCanvasBounds = remember { mutableStateMapOf<Int, Rect>() }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var rootWidthPx by remember { mutableStateOf(1080f) }
@@ -199,9 +207,11 @@ fun LauncherRootScreen(
     var popupPos by remember { mutableStateOf(Offset.Zero) }
 
     val isDraggingIcon = activeDragApp != null
+    val isDraggingWorkspaceItem = isDraggingIcon || activeWidgetDrag != null
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val rootContext = LocalContext.current
+    val maxWidgetHeight = maximumHomeWidgetHeight(LocalConfiguration.current.screenHeightDp)
 
     // 2x faster snappy 90 FPS page animation specs
     val pageScrollSpec = remember(settings.transitionDurationMs) {
@@ -216,7 +226,8 @@ fun LauncherRootScreen(
     val edgeDragSlop = with(density) { 8.dp.toPx() }
     val dragX = dragScreenPos.x - rootOrigin.x
     val dragEdge = when {
-        !isDraggingIcon || (dragScreenPos - dragStartPos).getDistance() < edgeDragSlop -> 0
+        !isDraggingWorkspaceItem || (dragScreenPos - dragStartPos).getDistance() < edgeDragSlop -> 0
+        activeWidgetDrag != null && (dragScreenPos.x - dragStartPos.x).absoluteValue < edgeDragSlop -> 0
         dragX < edgeWidth -> -1
         dragX > rootWidthPx - edgeWidth -> 1
         else -> 0
@@ -235,16 +246,133 @@ fun LauncherRootScreen(
 
     val alignmentDistance = with(density) { 10.dp.roundToPx() }
 
-    fun placementFor(bounds: Rect) = HomeIconPlacement(
+    fun placedWidgetBounds(page: Int): Map<Long, Rect> {
+        val workspace = homeWorkspaceBounds[page] ?: return emptyMap()
+        return homeWidgetsByPage[page].orEmpty().filter { it.hasWidgetPosition }.associate {
+            it.id to savedWidgetBounds(it, workspace, maxWidgetHeight, density)
+        }
+    }
+
+    fun placementFor(page: Int, bounds: Rect) = HomeIconPlacement(
         bounds.width.roundToInt(), bounds.height.roundToInt(),
-        settings.iconWidthPx, settings.iconHeightPx, settings.gridColumns, settings.gridRows
+        settings.iconWidthPx, settings.iconHeightPx, settings.gridColumns, settings.gridRows,
+        placedWidgetBounds(page).values.map { it.translate(-bounds.topLeft) }
     )
 
     fun pageItems(page: Int) = homeItemsByPage[page].orEmpty().filter { it.componentKey in appsByKey }
 
+    fun iconBoundsForPage(page: Int, canvas: Rect): List<Rect> {
+        val placement = placementFor(page, canvas)
+        return placement.resolve(pageItems(page)).values.map {
+            placement.slotBounds(it).translate(canvas.topLeft)
+        }
+    }
+
+    fun findNewWidgetPosition(page: Int, provider: AppWidgetProviderInfo): NewWidgetPosition? {
+        val workspace = homeWorkspaceBounds[page]?.takeUnless { it.isEmpty } ?: return null
+        val canvas = homeCanvasBounds[page]?.takeUnless { it.isEmpty } ?: return null
+        val obstacles = placedWidgetBounds(page).values + iconBoundsForPage(page, canvas)
+        val height = with(density) { minOf(180, maxWidgetHeight).dp.roundToPx().toFloat() }
+        val minWidth = ceil(provider.minWidth / workspace.width * 100f).toInt().coerceIn(40, 100)
+        val widths = ((100 downTo minWidth step 10).toList() + minWidth).distinct()
+        val xs = (listOf(workspace.left) + obstacles.map { ceil(it.right) + 1f }).distinct().sorted()
+        val ys = (listOf(canvas.top) + obstacles.map { ceil(it.bottom) + 1f })
+            .filter { it >= canvas.top }.distinct().sorted()
+        for (widthPercent in widths) {
+            val size = Size((workspace.width * widthPercent / 100f).roundToInt().toFloat(), height)
+            for (y in ys) {
+                for (x in xs) {
+                    val rect = Rect(Offset(x, y), size)
+                    if (rect.right <= workspace.right && rect.bottom <= workspace.bottom &&
+                        obstacles.none(rect::overlaps)
+                    ) {
+                        return NewWidgetPosition(
+                            IntOffset(
+                                encodeFreeCoord(x - workspace.left, workspace.width),
+                                encodeFreeCoord(y - workspace.top, workspace.height)
+                            ),
+                            widthPercent
+                        )
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    fun widgetDropTarget(page: Int, drag: WidgetDrag): Pair<Rect, Boolean>? {
+        val workspace = homeWorkspaceBounds[page]?.takeUnless { it.isEmpty } ?: return null
+        val iconCanvas = homeCanvasBounds[page]?.takeUnless { it.isEmpty } ?: return null
+        if (!workspace.contains(dragScreenPos) || pagerState.isScrollInProgress) return null
+
+        val target = widgetPosition(workspace, drag.size, dragScreenPos - drag.gripOffset)
+        val hasOtherShelfWidgets = homeWidgetsByPage[page].orEmpty().any {
+            !it.hasWidgetPosition && it.id != drag.item.id
+        }
+        val shelfClear = !hasOtherShelfWidgets || target.top >= iconCanvas.top
+        val otherWidgets = placedWidgetBounds(page).filterKeys { it != drag.item.id }
+        val iconRects = iconBoundsForPage(page, iconCanvas)
+        val free = shelfClear && otherWidgets.values.none(target::overlaps) && iconRects.none(target::overlaps)
+        return target to free
+    }
+
+    fun rebaseIconsAfterShelfMove(item: WorkspaceItemEntity): List<HomeIconMove> {
+        if (item.hasWidgetPosition) return emptyList()
+        val page = item.pageIndex
+        val workspace = homeWorkspaceBounds[page] ?: return emptyList()
+        val oldCanvas = homeCanvasBounds[page] ?: return emptyList()
+        val nextShelfHeight = homeWidgetsByPage[page].orEmpty()
+            .filter { !it.hasWidgetPosition && it.id != item.id }
+            .maxOfOrNull { it.heightDp.coerceIn(72, maxWidgetHeight) }
+        val nextCanvasTop = workspace.top + with(density) {
+            if (nextShelfHeight == null) 0f else nextShelfHeight.dp.roundToPx() + 8.dp.roundToPx().toFloat()
+        }
+        val expansion = (oldCanvas.top - nextCanvasTop).roundToInt()
+        if (expansion <= 0 || oldCanvas.isEmpty) return emptyList()
+        val newCanvas = Rect(oldCanvas.left, nextCanvasTop, oldCanvas.right, oldCanvas.bottom)
+        val oldPlacement = placementFor(page, oldCanvas)
+        val newPlacement = placementFor(page, newCanvas)
+        return oldPlacement.resolve(pageItems(page)).map { (id, position) ->
+            val stored = newPlacement.encode(IntOffset(position.x, position.y + expansion))
+            HomeIconMove(id, page, stored)
+        }
+    }
+
+    fun finishWidgetDrag(completed: Boolean) {
+        val drag = activeWidgetDrag ?: return
+        activeWidgetDrag = null
+        if (!completed || pagerState.currentPage !in 1..homePageCount) return
+        val page = pagerState.currentPage - 1
+        val workspace = homeWorkspaceBounds[page] ?: return
+        val (target, isFree) = widgetDropTarget(page, drag) ?: return
+        if (isFree) {
+            val stored = IntOffset(
+                encodeFreeCoord(target.left - workspace.left, workspace.width),
+                encodeFreeCoord(target.top - workspace.top, workspace.height)
+            )
+            onMoveWidget(drag.item, page, stored, rebaseIconsAfterShelfMove(drag.item))
+        } else {
+            Toast.makeText(rootContext, "That spot is occupied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val widgetMoveCallbacks = WidgetMoveCallbacks(
+        start = { drag, point ->
+            popupApp = null
+            popupEntity = null
+            pendingDropApp = null
+            movingHomeItem = null
+            activeWidgetDrag = drag
+            dragStartPos = point
+            dragScreenPos = point
+        },
+        moveBy = ::moveDragBy,
+        finish = ::finishWidgetDrag
+    )
+
     fun placeOnHome(page: Int, point: Offset, app: AppInfo?, item: WorkspaceItemEntity?): Boolean {
         val bounds = homeCanvasBounds[page] ?: return false
-        val placement = placementFor(bounds)
+        val placement = placementFor(page, bounds)
         val occupied = placement.resolve(pageItems(page)).filterKeys { it != item?.id }
         val target = placement.dropTarget(point.x, point.y, occupied.values, alignmentDistance)
         if (!target.isFree) {
@@ -307,12 +435,13 @@ fun LauncherRootScreen(
             activeDragApp = null
             activeDragEntity = null
             widgetPickerPage = null
+            activeWidgetDrag = null
             pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
         }
     }
 
     val launcherGesturesBlocked = controlCenterVisible || searchVisible || drawerVisible ||
-        isDraggingIcon || movingHomeItem != null || pendingDropApp != null || popupApp != null
+        isDraggingWorkspaceItem || movingHomeItem != null || pendingDropApp != null || popupApp != null
 
     Box(
         modifier = Modifier
@@ -413,9 +542,9 @@ fun LauncherRootScreen(
             // 3-Zone HorizontalPager with 2x faster 90 FPS GPU-accelerated transitions
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !isDraggingIcon,
+                userScrollEnabled = !isDraggingWorkspaceItem,
                 // Keep the icon that owns the pointer gesture composed across page turns.
-                beyondViewportPageCount = if (isDraggingIcon) totalPages - 1 else 1,
+                beyondViewportPageCount = if (isDraggingWorkspaceItem) totalPages - 1 else 1,
                 flingBehavior = fastFlingBehavior,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -425,7 +554,7 @@ fun LauncherRootScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .applyPageTransition(settings.pageTransition, isDraggingIcon) {
+                        .applyPageTransition(settings.pageTransition, isDraggingWorkspaceItem) {
                             (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                         }
                 ) {
@@ -470,7 +599,7 @@ fun LauncherRootScreen(
                                 scope.launch {
                                     pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
                                     val bounds = homeCanvasBounds[0] ?: return@launch
-                                    val placement = placementFor(bounds)
+                                    val placement = placementFor(0, bounds)
                                     val occupied = placement.resolve(pageItems(0)).values.toMutableList()
                                     val additions = buildList {
                                         for (app in selectedApps) {
@@ -500,6 +629,9 @@ fun LauncherRootScreen(
                                 onShowWidgetPicker = { widgetPickerPage = page },
                                 onRemoveWidget = onRemoveWidget,
                                 onResizeWidget = onResizeWidget,
+                                widgetMoveCallbacks = widgetMoveCallbacks,
+                                movingWidgetId = activeWidgetDrag?.item?.id,
+                                onWorkspaceBoundsChanged = { bounds -> homeWorkspaceBounds[homeIdx] = bounds },
                                 pendingDropApp = pendingDropApp,
                                 movingHomeItem = movingHomeItem,
                                 onDropOnCell = { point ->
@@ -666,7 +798,16 @@ fun LauncherRootScreen(
                     widgetPickerPage = null
                     scope.launch {
                         if (pagerState.currentPage != destination) pagerState.scrollToPage(destination)
-                        onRequestAddWidget(provider, destination.takeIf { it > 0 }?.minus(1))
+                        val homePage = destination.takeIf { it > 0 }?.minus(1)
+                        val hasPlacedWidgets = homePage != null &&
+                            homeWidgetsByPage[homePage].orEmpty().any { it.hasWidgetPosition }
+                        val position = if (hasPlacedWidgets) {
+                            findNewWidgetPosition(homePage, provider) ?: run {
+                                Toast.makeText(rootContext, "No room for this widget on this page", Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
+                        } else null
+                        onRequestAddWidget(provider, homePage, position)
                     }
                 }
             )
@@ -761,13 +902,28 @@ fun LauncherRootScreen(
                 }
             }
 
+        activeWidgetDrag?.let { drag ->
+            val (target, isFree) = widgetDropTarget(pagerState.currentPage - 1, drag)
+                ?: (Rect(dragScreenPos - drag.gripOffset, drag.size) to false)
+            val position = target.topLeft - rootOrigin
+            val outline = if (isFree) Color(0xFF69E6A4) else Color(0xFFFB7185)
+            Box(
+                Modifier.zIndex(99f)
+                    .offset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
+                    .size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() })
+                    .border(2.dp, outline, RoundedCornerShape(12.dp))
+                    .background(outline.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            ) {
+                drag.image?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize().alpha(0.85f)) }
+            }
+        }
+
         // Floating Caught Icon Ghost (follows finger across pages & edges)
         activeDragApp?.let { dragged ->
             val currentHomePage = pagerState.currentPage - 1
             val currentPageItems = pageItems(currentHomePage)
             val currentBounds = homeCanvasBounds[currentHomePage]
-            val dragPlacement = remember(currentBounds, settings.iconWidthPx, settings.iconHeightPx,
-                settings.gridColumns, settings.gridRows) { currentBounds?.let(::placementFor) }
+            val dragPlacement = currentBounds?.let { placementFor(currentHomePage, it) }
             val dragOccupied = remember(dragPlacement, currentPageItems, activeDragEntity?.id) {
                 dragPlacement?.resolve(currentPageItems)?.filterKeys { it != activeDragEntity?.id }?.values.orEmpty()
             }

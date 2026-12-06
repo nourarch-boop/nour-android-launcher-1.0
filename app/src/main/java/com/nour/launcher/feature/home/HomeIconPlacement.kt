@@ -1,8 +1,11 @@
 package com.nour.launcher.feature.home
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntOffset
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal const val FREE_COORD_OFFSET = 1000
@@ -31,7 +34,8 @@ internal class HomeIconPlacement(
     iconWidth: Int,
     iconHeight: Int,
     private val columns: Int,
-    private val rows: Int
+    private val rows: Int,
+    private val blocked: List<Rect> = emptyList()
 ) {
     val slotWidth = (iconWidth + 48).coerceAtLeast(120).coerceAtMost(canvasWidth)
     val slotHeight = (iconHeight + 72).coerceAtLeast(140).coerceAtMost(canvasHeight)
@@ -100,7 +104,12 @@ internal class HomeIconPlacement(
         occupied.none {
             abs(it.x - position.x) < slotWidth &&
                 abs(it.y - position.y) < slotHeight
-        }
+        } && blocked.none { it.overlaps(slotBounds(position)) }
+
+    fun slotBounds(position: IntOffset) = Rect(
+        position.x.toFloat(), position.y.toFloat(),
+        (position.x + slotWidth).toFloat(), (position.y + slotHeight).toFloat()
+    )
 
     fun resolve(items: List<WorkspaceItemEntity>): Map<Long, IntOffset> = buildMap {
         val preferred = items.sortedBy { it.id }.associate { item ->
@@ -122,10 +131,12 @@ internal class HomeIconPlacement(
     fun nearestFree(preferred: IntOffset, occupied: Collection<IntOffset>): IntOffset? {
         // Each free rectangle starts or ends at a canvas edge or an occupied slot edge.
         val xs = (listOf(0, preferred.x, maxX) +
-            occupied.flatMap { listOf(it.x - slotWidth, it.x + slotWidth) })
+            occupied.flatMap { listOf(it.x - slotWidth, it.x + slotWidth) } +
+            blocked.flatMap { listOf(floor(it.left - slotWidth).toInt(), ceil(it.right).toInt()) })
             .distinct().filter { it in 0..maxX }
         val ys = (listOf(0, preferred.y, maxY) +
-            occupied.flatMap { listOf(it.y - slotHeight, it.y + slotHeight) })
+            occupied.flatMap { listOf(it.y - slotHeight, it.y + slotHeight) } +
+            blocked.flatMap { listOf(floor(it.top - slotHeight).toInt(), ceil(it.bottom).toInt()) })
             .distinct().filter { it in 0..maxY }
         return ys.asSequence().flatMap { y -> xs.asSequence().map { x -> IntOffset(x, y) } }
             .filter { isFree(it, occupied) }

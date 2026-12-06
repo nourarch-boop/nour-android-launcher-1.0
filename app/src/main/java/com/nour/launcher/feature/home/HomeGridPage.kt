@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -76,6 +77,7 @@ import com.nour.launcher.core.ui.LocalNourColorPlate
 import com.nour.launcher.core.ui.NourToggleKnob
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 /**
  * Unrestricted Free-Placement Workspace Grid (All 3 Home Style Presets):
@@ -85,7 +87,7 @@ import java.time.format.DateTimeFormatter
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun HomeGridPage(
+internal fun HomeGridPage(
     pageIndex: Int,
     itemsOnPage: List<WorkspaceItemEntity>,
     appsByKey: Map<String, AppInfo>,
@@ -96,6 +98,9 @@ fun HomeGridPage(
     onShowWidgetPicker: () -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
+    widgetMoveCallbacks: WidgetMoveCallbacks,
+    movingWidgetId: Long?,
+    onWorkspaceBoundsChanged: (Rect) -> Unit,
     pendingDropApp: AppInfo?,
     movingHomeItem: WorkspaceItemEntity?,
     onDropOnCell: (Offset) -> Unit,
@@ -130,193 +135,250 @@ fun HomeGridPage(
             Spacer(Modifier.height(8.dp))
         }
 
-        if (widgets.isNotEmpty()) {
-            val maxWidgetHeight = maximumHomeWidgetHeight(LocalConfiguration.current.screenHeightDp)
-            val shelfHeight = widgets.maxOf { it.heightDp.coerceIn(72, maxWidgetHeight) }
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().heightIn(min = shelfHeight.dp, max = maxWidgetHeight.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(widgets, key = { it.id }) { widget ->
-                    WorkspaceWidgetCard(
-                        widget, widgetController, onRemoveWidget, onResizeWidget,
-                        modifier = Modifier.fillParentMaxWidth(),
-                        maxHeightDp = maxWidgetHeight
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
+        val density = LocalDensity.current
+        val maxWidgetHeight = maximumHomeWidgetHeight(LocalConfiguration.current.screenHeightDp)
+        val (placedWidgets, shelfWidgets) = remember(widgets) { widgets.partition { it.hasWidgetPosition } }
+        var workspaceBounds by remember { mutableStateOf(Rect.Zero) }
+        var canvasBounds by remember { mutableStateOf(Rect.Zero) }
+        val visibleApps = itemsOnPage.filter { it.componentKey in appsByKey }
+        val occupiedWidgets = placedWidgets.associate { widget ->
+            widget.id to savedWidgetBounds(widget, workspaceBounds, maxWidgetHeight, density)
         }
 
-        // Freeform Icon Canvas (ZERO grid restrictions; faint reference lines shown only while moving/placing)
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .onGloballyPositioned { coords ->
-                    onCanvasBoundsChanged(
-                        Rect(coords.positionInWindow(), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
-                    )
-                }
-                .then(
-                    if (isPlacing && !isRootDragging) {
-                        Modifier.pointerInput(pendingDropApp, movingHomeItem) {
-                            detectTapGestures { currentDropCallback(it) }
-                        }
-                    } else Modifier
-                )
+        Box(
+            Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { coords ->
+                val bounds = Rect(coords.positionInWindow(), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                workspaceBounds = bounds
+                onWorkspaceBoundsChanged(bounds)
+            }
         ) {
-            val density = LocalDensity.current
-            val placement = HomeIconPlacement(
-                constraints.maxWidth, constraints.maxHeight, settings.iconWidthPx,
-                settings.iconHeightPx, settings.gridColumns, settings.gridRows
-            )
-            val visibleItems = itemsOnPage.filter { it.componentKey in appsByKey }
-            val positions = remember(visibleItems, constraints, settings.iconWidthPx, settings.iconHeightPx,
-                settings.gridColumns, settings.gridRows) { placement.resolve(visibleItems) }
-            val slotWDp = with(density) { placement.slotWidth.toDp() }
-            val slotHDp = with(density) { placement.slotHeight.toDp() }
-
-            if (positions.size < visibleItems.size) {
-                Text(
-                    text = "Reduce icon size to show all apps on this page",
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f)
-                )
-            }
-
-            if (!isPlacing && !isRootDragging) {
-                Box(Modifier.matchParentSize().addWidgetOnLongPress(onShowWidgetPicker))
-            }
-
-            // Show the faint grid while dragging or placing.
-            if (isPlacing || isRootDragging) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cols = settings.gridColumns.coerceAtLeast(2)
-                    val rows = settings.gridRows.coerceAtLeast(2)
-                    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
-                    val lineColor = plate.seed.copy(alpha = 0.28f)
-                    for (c in 1 until cols) {
-                        val x = size.width * c / cols
-                        drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.5f, pathEffect = dash)
+            Column(Modifier.fillMaxSize()) {
+                if (shelfWidgets.isNotEmpty()) {
+                    val shelfHeight = shelfWidgets.maxOf { it.heightDp.coerceIn(72, maxWidgetHeight) }
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = shelfHeight.dp, max = maxWidgetHeight.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        userScrollEnabled = movingWidgetId == null
+                    ) {
+                        items(shelfWidgets, key = { it.id }) { widget ->
+                            WorkspaceWidgetCard(
+                                widget, widgetController, onRemoveWidget, onResizeWidget,
+                                modifier = Modifier.fillParentMaxWidth(),
+                                maxHeightDp = maxWidgetHeight,
+                                moveCallbacks = widgetMoveCallbacks,
+                                moving = movingWidgetId == widget.id
+                            )
+                        }
                     }
-                    for (r in 1 until rows) {
-                        val y = size.height * r / rows
-                        drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f, pathEffect = dash)
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                // Freeform Icon Canvas (ZERO grid restrictions; faint reference lines shown only while moving/placing)
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            val bounds = Rect(coords.positionInWindow(), Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                            canvasBounds = bounds
+                            onCanvasBoundsChanged(bounds)
+                        }
+                        .then(
+                            if (isPlacing && !isRootDragging) {
+                                Modifier.pointerInput(pendingDropApp, movingHomeItem) {
+                                    detectTapGestures { currentDropCallback(it) }
+                                }
+                            } else Modifier
+                        )
+                ) {
+                    val widgetObstacles = occupiedWidgets.values.map { it.translate(-canvasBounds.topLeft) }
+                    val placement = HomeIconPlacement(
+                        constraints.maxWidth, constraints.maxHeight, settings.iconWidthPx,
+                        settings.iconHeightPx, settings.gridColumns, settings.gridRows, widgetObstacles
+                    )
+                    val visibleItems = visibleApps
+                    val positions = remember(visibleItems, constraints, settings.iconWidthPx, settings.iconHeightPx,
+                        settings.gridColumns, settings.gridRows, widgetObstacles) { placement.resolve(visibleItems) }
+                    val slotWDp = with(density) { placement.slotWidth.toDp() }
+                    val slotHDp = with(density) { placement.slotHeight.toDp() }
+
+                    if (positions.size < visibleItems.size) {
+                        Text(
+                            text = "Reduce icon size to show all apps on this page",
+                            color = Color.White,
+                            modifier = Modifier.align(Alignment.BottomCenter).zIndex(1f)
+                        )
+                    }
+
+                    if (!isPlacing && !isRootDragging && movingWidgetId == null) {
+                        Box(Modifier.matchParentSize().addWidgetOnLongPress(onShowWidgetPicker))
+                    }
+
+                    // Show the faint grid while dragging or placing.
+                    if (isPlacing || isRootDragging) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cols = settings.gridColumns.coerceAtLeast(2)
+                            val rows = settings.gridRows.coerceAtLeast(2)
+                            val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                            val lineColor = plate.seed.copy(alpha = 0.28f)
+                            for (c in 1 until cols) {
+                                val x = size.width * c / cols
+                                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1.5f, pathEffect = dash)
+                            }
+                            for (r in 1 until rows) {
+                                val y = size.height * r / rows
+                                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f, pathEffect = dash)
+                            }
+                        }
+                    }
+
+                    val haptic = LocalHapticFeedback.current
+                    val curOnLaunch by rememberUpdatedState(onLaunchApp)
+                    val curOnStartDrag by rememberUpdatedState(onStartRootDrag)
+                    val curOnUpdateDrag by rememberUpdatedState(onUpdateRootDrag)
+                    val curOnEndDrag by rememberUpdatedState(onEndRootDrag)
+                    val curIsPlacing by rememberUpdatedState(isPlacing)
+
+                    visibleItems.forEach { entity ->
+                        val position = positions[entity.id] ?: return@forEach
+                        val app = entity.componentKey?.let { appsByKey[it] } ?: return@forEach
+                        key("free_item_${entity.id}") {
+                            var itemCoords by remember(entity.id) { mutableStateOf<LayoutCoordinates?>(null) }
+                            val curEntity by rememberUpdatedState(entity)
+                            val curApp by rememberUpdatedState(app)
+                            val curCoords by rememberUpdatedState(itemCoords)
+                            val isDraggingThis = activeDragEntityId == entity.id
+
+                            Column(
+                                modifier = Modifier
+                                    .offset { position }
+                                    .size(width = slotWDp, height = slotHDp)
+                                    .onGloballyPositioned { itemCoords = it }
+                                    .alpha(if (isDraggingThis) 0f else 1f)
+                                    .pointerInput(entity.id) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            if (curIsPlacing) return@awaitEachGesture
+                                            val downPos = down.position
+                                            var movedBeforeHold = false
+                                            var upBeforeHold = false
+                                            val holdDeadline = System.currentTimeMillis() + 400L
+
+                                            while (System.currentTimeMillis() < holdDeadline) {
+                                                val remaining = (holdDeadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                                                val ev = withTimeoutOrNull(remaining) {
+                                                    awaitPointerEvent(PointerEventPass.Final)
+                                                } ?: break
+                                                val ch = ev.changes.firstOrNull { it.id == down.id }
+                                                if (ch == null || !ch.pressed) {
+                                                    upBeforeHold = true
+                                                    break
+                                                }
+                                                if (ch.isConsumed || (ch.position - downPos).getDistance() > viewConfiguration.touchSlop) {
+                                                    movedBeforeHold = true
+                                                    break
+                                                }
+                                            }
+
+                                            if (upBeforeHold && !movedBeforeHold) {
+                                                if (!curIsPlacing) curOnLaunch(curApp)
+                                                return@awaitEachGesture
+                                            }
+                                            if (movedBeforeHold) return@awaitEachGesture
+
+                                            val startWinPos = curCoords?.takeIf { it.isAttached }
+                                                ?.localToWindow(downPos) ?: return@awaitEachGesture
+                                            if (!startWinPos.x.isFinite() || !startWinPos.y.isFinite()) return@awaitEachGesture
+                                            android.util.Log.d("NourDrag", "START ${curApp.label} winPos=$startWinPos")
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            curOnStartDrag(curEntity, curApp, startWinPos)
+
+                                            var lastPos = startWinPos
+                                            var totalDrag = 0f
+                                            try {
+                                                while (true) {
+                                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                                    val ch = ev.changes.firstOrNull { it.id == down.id }
+                                                    if (ch == null || !ch.pressed) break
+                                                    val windowPos = curCoords?.takeIf { it.isAttached }
+                                                        ?.localToWindow(ch.position) ?: break
+                                                    ch.consume()
+                                                    if (!windowPos.x.isFinite() || !windowPos.y.isFinite()) continue
+                                                    val delta = windowPos - lastPos
+                                                    lastPos = windowPos
+                                                    totalDrag += delta.getDistance()
+                                                    curOnUpdateDrag(delta)
+                                                }
+                                            } finally {
+                                                android.util.Log.d("NourDrag", "END ${curApp.label} totalDrag=$totalDrag")
+                                                curOnEndDrag(totalDrag > 16f)
+                                            }
+                                        }
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                FramelessAppIcon(
+                                    drawable = app.icon,
+                                    contentDescription = app.label,
+                                    widthPx = settings.iconWidthPx,
+                                    heightPx = settings.iconHeightPx,
+                                    iconShape = settings.iconShape,
+                                    homeStyle = settings.homeStylePreset,
+                                    accentColor = plate.seed
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = app.label,
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            val haptic = LocalHapticFeedback.current
-            val curOnLaunch by rememberUpdatedState(onLaunchApp)
-            val curOnStartDrag by rememberUpdatedState(onStartRootDrag)
-            val curOnUpdateDrag by rememberUpdatedState(onUpdateRootDrag)
-            val curOnEndDrag by rememberUpdatedState(onEndRootDrag)
-            val curIsPlacing by rememberUpdatedState(isPlacing)
-
-            visibleItems.forEach { entity ->
-                val position = positions[entity.id] ?: return@forEach
-                val app = entity.componentKey?.let { appsByKey[it] } ?: return@forEach
-                key("free_item_${entity.id}") {
-                    var itemCoords by remember(entity.id) { mutableStateOf<LayoutCoordinates?>(null) }
-                    val curEntity by rememberUpdatedState(entity)
-                    val curApp by rememberUpdatedState(app)
-                    val curCoords by rememberUpdatedState(itemCoords)
-                    val isDraggingThis = activeDragEntityId == entity.id
-
-                    Column(
-                        modifier = Modifier
-                            .offset { position }
-                            .size(width = slotWDp, height = slotHDp)
-                            .onGloballyPositioned { itemCoords = it }
-                            .alpha(if (isDraggingThis) 0f else 1f)
-                            .pointerInput(entity.id) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    if (curIsPlacing) return@awaitEachGesture
-                                    val downPos = down.position
-                                    var movedBeforeHold = false
-                                    var upBeforeHold = false
-                                    val holdDeadline = System.currentTimeMillis() + 400L
-
-                                    while (System.currentTimeMillis() < holdDeadline) {
-                                        val remaining = (holdDeadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                                        val ev = withTimeoutOrNull(remaining) {
-                                            awaitPointerEvent(PointerEventPass.Final)
-                                        } ?: break
-                                        val ch = ev.changes.firstOrNull { it.id == down.id }
-                                        if (ch == null || !ch.pressed) {
-                                            upBeforeHold = true
-                                            break
-                                        }
-                                        if (ch.isConsumed || (ch.position - downPos).getDistance() > viewConfiguration.touchSlop) {
-                                            movedBeforeHold = true
-                                            break
-                                        }
-                                    }
-
-                                    if (upBeforeHold && !movedBeforeHold) {
-                                        if (!curIsPlacing) curOnLaunch(curApp)
-                                        return@awaitEachGesture
-                                    }
-                                    if (movedBeforeHold) return@awaitEachGesture
-
-                                    val startWinPos = curCoords?.takeIf { it.isAttached }
-                                        ?.localToWindow(downPos) ?: return@awaitEachGesture
-                                    if (!startWinPos.x.isFinite() || !startWinPos.y.isFinite()) return@awaitEachGesture
-                                    android.util.Log.d("NourDrag", "START ${curApp.label} winPos=$startWinPos")
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    curOnStartDrag(curEntity, curApp, startWinPos)
-
-                                    var lastPos = startWinPos
-                                    var totalDrag = 0f
-                                    try {
-                                        while (true) {
-                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                            val ch = ev.changes.firstOrNull { it.id == down.id }
-                                            if (ch == null || !ch.pressed) break
-                                            val windowPos = curCoords?.takeIf { it.isAttached }
-                                                ?.localToWindow(ch.position) ?: break
-                                            ch.consume()
-                                            if (!windowPos.x.isFinite() || !windowPos.y.isFinite()) continue
-                                            val delta = windowPos - lastPos
-                                            lastPos = windowPos
-                                            totalDrag += delta.getDistance()
-                                            curOnUpdateDrag(delta)
-                                        }
-                                    } finally {
-                                        android.util.Log.d("NourDrag", "END ${curApp.label} totalDrag=$totalDrag")
-                                        curOnEndDrag(totalDrag > 16f)
-                                    }
-                                }
+            if (placedWidgets.isNotEmpty() && workspaceBounds.width > 0f && workspaceBounds.height > 0f) {
+                val iconPlacement = HomeIconPlacement(
+                    canvasBounds.width.roundToInt(), canvasBounds.height.roundToInt(),
+                    settings.iconWidthPx, settings.iconHeightPx, settings.gridColumns, settings.gridRows,
+                    occupiedWidgets.values.map { it.translate(-canvasBounds.topLeft) }
+                )
+                val occupiedIcons = remember(visibleApps, canvasBounds, occupiedWidgets, settings.iconWidthPx,
+                    settings.iconHeightPx, settings.gridColumns, settings.gridRows) {
+                    iconPlacement.resolve(visibleApps).values.map {
+                        iconPlacement.slotBounds(it).translate(canvasBounds.topLeft)
+                    }
+                }
+                for (widget in placedWidgets) {
+                    key(widget.id) {
+                        WorkspaceWidgetCard(
+                            widget, widgetController, onRemoveWidget, onResizeWidget,
+                            modifier = Modifier.matchParentSize(),
+                            maxHeightDp = maxWidgetHeight,
+                            positionForSize = { width, height ->
+                                val point = widgetBounds(widget, workspaceBounds, width, height).topLeft - workspaceBounds.topLeft
+                                IntOffset(point.x.roundToInt(), point.y.roundToInt())
                             },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        FramelessAppIcon(
-                            drawable = app.icon,
-                            contentDescription = app.label,
-                            widthPx = settings.iconWidthPx,
-                            heightPx = settings.iconHeightPx,
-                            iconShape = settings.iconShape,
-                            homeStyle = settings.homeStylePreset,
-                            accentColor = plate.seed
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = app.label,
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            canResizeTo = { width, height ->
+                                val candidate = widgetBounds(widget, workspaceBounds, width, height)
+                                val shelfBottom = if (shelfWidgets.isEmpty()) workspaceBounds.top else canvasBounds.top
+                                candidate.top >= shelfBottom - 0.5f &&
+                                    occupiedIcons.none(candidate::overlaps) &&
+                                    occupiedWidgets.none { (id, bounds) -> id != widget.id && candidate.overlaps(bounds) }
+                            },
+                            moveCallbacks = widgetMoveCallbacks,
+                            moving = movingWidgetId == widget.id
                         )
                     }
                 }
             }
         }
-
     }
 }
 

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,14 +53,20 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -66,13 +74,18 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.drawToBitmap
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.system.LauncherAppWidgetController
 import com.nour.launcher.core.ui.LocalNourColorPlate
+import com.nour.launcher.feature.home.WidgetDrag
+import com.nour.launcher.feature.home.WidgetMoveCallbacks
+import com.nour.launcher.feature.home.widgetWidthPercent
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -103,16 +116,25 @@ internal fun WorkspaceWidgetCard(
     onRemove: (WorkspaceItemEntity) -> Unit,
     onResize: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
     modifier: Modifier = Modifier,
-    maxHeightDp: Int = 480
+    maxHeightDp: Int = 480,
+    positionForSize: ((widthPercent: Float, heightPx: Float) -> IntOffset)? = null,
+    canResizeTo: (widthPercent: Float, heightPx: Float) -> Boolean = { _, _ -> true },
+    moveCallbacks: WidgetMoveCallbacks? = null,
+    moving: Boolean = false
 ) {
     val widgetId = item.appWidgetId ?: return
     val plate = LocalNourColorPlate.current
     val gripColors = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val savedWidth = item.spanX.takeIf { it in 40..100 } ?: 100
+    val savedWidth = item.widgetWidthPercent
     val savedHeight = item.heightDp.coerceIn(72, maxHeightDp)
     val savedSize = Size(savedWidth.toFloat(), savedHeight.toFloat())
     var draftSize by remember(widgetId, savedSize) { mutableStateOf(savedSize) }
+    var widgetCoordinates by remember(widgetId) { mutableStateOf<LayoutCoordinates?>(null) }
+    var gripCoordinates by remember(widgetId) { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestItem by rememberUpdatedState(item)
+    val latestMoveCallbacks by rememberUpdatedState(moveCallbacks)
+    val latestCanResize by rememberUpdatedState(canResizeTo)
     var bodySize by remember(widgetId) { mutableStateOf(IntSize.Zero) }
     var resizing by remember(widgetId) { mutableStateOf(false) }
     val hostedWidget = remember(widgetId) { widgetController.getOrCreateView(widgetId) }
@@ -134,10 +156,13 @@ internal fun WorkspaceWidgetCard(
     }
 
     fun changeSize(widthDelta: Float, heightDelta: Float) {
-        draftSize = Size(
+        val candidate = Size(
             width = (draftSize.width + widthDelta).coerceIn(40f, 100f),
             height = (draftSize.height + heightDelta).coerceIn(72f, maxHeightDp.toFloat())
         )
+        if (latestCanResize(candidate.width, with(density) { candidate.height.dp.toPx() })) {
+            draftSize = candidate
+        }
     }
 
     fun cancelResize() {
@@ -147,11 +172,20 @@ internal fun WorkspaceWidgetCard(
 
     BackHandler(enabled = resizing, onBack = ::cancelResize)
 
-    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(
+        modifier.fillMaxWidth(),
+        contentAlignment = if (positionForSize == null) Alignment.TopCenter else Alignment.TopStart
+    ) {
         val availableWidthPx = with(density) { maxWidth.toPx() }
         Box(
-            Modifier.fillMaxWidth(draftSize.width / 100f)
+            Modifier
+                .offset {
+                    positionForSize?.invoke(draftSize.width, draftSize.height.dp.toPx()) ?: IntOffset.Zero
+                }
+                .fillMaxWidth(draftSize.width / 100f)
                 .height(draftSize.height.dp)
+                .onGloballyPositioned { widgetCoordinates = it }
+                .alpha(if (moving) 0f else 1f)
                 .then(
                     if (resizing) Modifier.border(2.dp, plate.seed, RoundedCornerShape(12.dp))
                     else Modifier
@@ -195,8 +229,8 @@ internal fun WorkspaceWidgetCard(
                                 down.consume()
                                 drag(down.id) { change ->
                                     val delta = change.positionChange()
-                                    // The preview expands from the center horizontally.
-                                    changeSize(delta.x * 200f / availableWidthPx, delta.y.toDp().value)
+                                    val widthScale = if (positionForSize == null) 200f else 100f
+                                    changeSize(delta.x * widthScale / availableWidthPx, delta.y.toDp().value)
                                     change.consume()
                                 }
                             }
@@ -216,27 +250,72 @@ internal fun WorkspaceWidgetCard(
                     }
                 }
             }
-        }
-        Row(Modifier.align(Alignment.TopEnd)) {
-            if (resizing) {
-                IconButton(onClick = ::cancelResize) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cancel resize", tint = Color.White)
+
+            if (moveCallbacks != null && !resizing) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .size(44.dp)
+                        .onGloballyPositioned { gripCoordinates = it }
+                        .pointerInput(widgetId) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                val grip = gripCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                                val widget = widgetCoordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                                val callbacks = latestMoveCallbacks ?: return@awaitEachGesture
+                                val start = grip.localToWindow(down.position)
+                                val topLeft = widget.positionInWindow()
+                                val size = Size(widget.size.width.toFloat(), widget.size.height.toFloat())
+                                val image = hostedWidget?.takeIf { it.width > 0 && it.height > 0 }?.let { view ->
+                                    runCatching { view.drawToBitmap().asImageBitmap() }.getOrNull()
+                                }
+                                down.consume()
+                                callbacks.start(WidgetDrag(latestItem, size, start - topLeft, image), start)
+                                var completed = false
+                                var travel = Offset.Zero
+                                try {
+                                    completed = drag(down.id) { change ->
+                                        val delta = change.positionChange()
+                                        travel += delta
+                                        callbacks.moveBy(delta)
+                                        change.consume()
+                                    }
+                                } finally {
+                                    (latestMoveCallbacks ?: callbacks).finish(completed && travel.getDistance() >= viewConfiguration.touchSlop)
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.OpenWith, contentDescription = "Drag to move widget", tint = Color.White)
                 }
-                IconButton(onClick = {
-                    val width = draftSize.width.roundToInt()
-                    val height = draftSize.height.roundToInt()
-                    draftSize = Size(width.toFloat(), height.toFloat())
-                    if (width != savedWidth || height != savedHeight) onResize(item, width, height)
-                    resizing = false
-                }) {
-                    Icon(Icons.Rounded.Check, contentDescription = "Save widget size", tint = plate.seed)
-                }
-            } else {
-                IconButton(onClick = { resizing = true }) {
-                    Icon(Icons.Rounded.AspectRatio, contentDescription = "Resize widget", tint = Color.White)
-                }
-                IconButton(onClick = { onRemove(item) }) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove widget", tint = Color.White)
+            }
+            Row(Modifier.align(Alignment.TopEnd)) {
+                val buttonSize = if (moveCallbacks == null) 48.dp else 38.dp
+                if (resizing) {
+                    IconButton(onClick = ::cancelResize, modifier = Modifier.size(buttonSize)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel resize", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            val width = draftSize.width.roundToInt()
+                            val height = draftSize.height.roundToInt()
+                            if (latestCanResize(width.toFloat(), with(density) { height.dp.toPx() })) {
+                                draftSize = Size(width.toFloat(), height.toFloat())
+                                if (width != savedWidth || height != savedHeight) onResize(item, width, height)
+                                resizing = false
+                            }
+                        },
+                        modifier = Modifier.size(buttonSize)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = "Save widget size", tint = plate.seed)
+                    }
+                } else {
+                    IconButton(onClick = { resizing = true }, modifier = Modifier.size(buttonSize)) {
+                        Icon(Icons.Rounded.AspectRatio, contentDescription = "Resize widget", tint = Color.White)
+                    }
+                    IconButton(onClick = { onRemove(item) }, modifier = Modifier.size(buttonSize)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove widget", tint = Color.White)
+                    }
                 }
             }
         }
@@ -257,6 +336,7 @@ internal fun WorkspaceWidgetPicker(
     val providers = remember(widgetController) {
         widgetController.installedProviders().map { it to it.loadLabel(context.packageManager) }
     }
+    val thumbnails = remember(providers) { mutableMapOf<String, WidgetThumbnail>() }
     val filtered = remember(query, providers) {
         providers.filter { (_, label) -> label.contains(query.trim(), ignoreCase = true) }
     }
@@ -286,10 +366,12 @@ internal fun WorkspaceWidgetPicker(
                             .background(Color.White.copy(alpha = 0.06f))
                             .clickable { onSelect(provider) }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        WidgetPickerThumbnail(provider, label, thumbnails)
+                        Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f))
                         Text("Add", color = plate.seed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }

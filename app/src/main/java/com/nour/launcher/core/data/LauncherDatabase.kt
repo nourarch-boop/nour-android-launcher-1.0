@@ -56,6 +56,9 @@ interface WorkspaceDao {
     @Query("UPDATE workspace_items SET cellX = :cellX, cellY = :cellY, pageIndex = :pageIndex WHERE id = :id")
     suspend fun moveItem(id: Long, pageIndex: Int, cellX: Int, cellY: Int)
 
+    @Query("UPDATE workspace_items SET pageIndex = :pageIndex, cellX = :cellX, cellY = :cellY WHERE id = :id AND type = 'WIDGET'")
+    suspend fun moveWidget(id: Long, pageIndex: Int, cellX: Int, cellY: Int): Int
+
     @Query("UPDATE workspace_items SET spanX = :widthPercent, heightDp = :heightDp WHERE id = :id AND type = 'WIDGET'")
     suspend fun resizeWidget(id: Long, widthPercent: Int, heightDp: Int)
 

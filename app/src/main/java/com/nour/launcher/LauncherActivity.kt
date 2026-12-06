@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
 import com.nour.launcher.core.data.WorkspaceContainer
@@ -45,6 +46,7 @@ import com.nour.launcher.core.system.PermissionChecklistItem
 import com.nour.launcher.core.ui.NourLauncherTheme
 import com.nour.launcher.core.ui.clearIconBitmapCache
 import com.nour.launcher.feature.home.LauncherRootScreen
+import com.nour.launcher.feature.home.NewWidgetPosition
 import com.nour.launcher.feature.onboarding.PermissionsWizardScreen
 import com.nour.launcher.feature.settings.SettingsScreen
 import kotlinx.coroutines.Job
@@ -72,6 +74,7 @@ class LauncherActivity : ComponentActivity() {
     private var volumeDismissJob: Job? = null
     private var pendingWidgetId: Int = -1
     private var pendingWidgetHomePage: Int? = null
+    private var pendingWidgetPosition: NewWidgetPosition? = null
 
     private val runtimePermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -85,12 +88,13 @@ class LauncherActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == RESULT_OK && pendingWidgetId != -1) {
-            saveBoundWidget(pendingWidgetId, pendingWidgetHomePage)
+            saveBoundWidget(pendingWidgetId, pendingWidgetHomePage, pendingWidgetPosition)
         } else if (pendingWidgetId != -1) {
             app.widgetController.deleteWidget(pendingWidgetId)
         }
         pendingWidgetId = -1
         pendingWidgetHomePage = null
+        pendingWidgetPosition = null
     }
 
     private val uninstallApp = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -121,6 +125,9 @@ class LauncherActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         pendingWidgetId = savedInstanceState?.getInt("pending_widget_id", -1) ?: -1
         pendingWidgetHomePage = savedInstanceState?.getInt("pending_widget_home_page", -1)?.takeIf { it >= 0 }
+        pendingWidgetPosition = savedInstanceState?.getIntArray("pending_widget_position")?.let { values ->
+            NewWidgetPosition(IntOffset(values[0], values[1]), values[2])
+        }
         enableEdgeToEdge()
         enableHighRefreshRate()
         app = application as NourLauncherApp
@@ -285,6 +292,19 @@ class LauncherActivity : ComponentActivity() {
                                 lifecycleScope.launch {
                                     item.appWidgetId?.let { app.widgetController.deleteWidget(it) }
                                     app.database.workspaceDao().deleteById(item.id)
+                                }
+                            },
+                            onMoveWidget = { item, page, position, iconMoves ->
+                                lifecycleScope.launch {
+                                    val database = app.database
+                                    val dao = database.workspaceDao()
+                                    database.withTransaction {
+                                        if (dao.moveWidget(item.id, page, position.x, position.y) != 0) {
+                                            iconMoves.forEach { move ->
+                                                dao.moveItem(move.id, move.page, move.position.x, move.position.y)
+                                            }
+                                        }
+                                    }
                                 }
                             },
                             onResizeWidget = { item, widthPercent, heightDp ->
@@ -575,18 +595,22 @@ class LauncherActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt("pending_widget_id", pendingWidgetId)
         outState.putInt("pending_widget_home_page", pendingWidgetHomePage ?: -1)
+        pendingWidgetPosition?.let {
+            outState.putIntArray("pending_widget_position", intArrayOf(it.point.x, it.point.y, it.widthPercent))
+        }
     }
 
-    private fun requestBindWidget(info: AppWidgetProviderInfo, homePage: Int?) {
+    private fun requestBindWidget(info: AppWidgetProviderInfo, homePage: Int?, position: NewWidgetPosition?) {
         if (pendingWidgetId != -1) return
         val widgetId = app.widgetController.appWidgetHost.allocateAppWidgetId()
         try {
             val allowed = app.widgetController.appWidgetManager.bindAppWidgetIdIfAllowed(widgetId, info.provider)
             if (allowed) {
-                saveBoundWidget(widgetId, homePage)
+                saveBoundWidget(widgetId, homePage, position)
             } else {
                 pendingWidgetId = widgetId
                 pendingWidgetHomePage = homePage
+                pendingWidgetPosition = position
                 bindWidgetLauncher.launch(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
@@ -595,12 +619,13 @@ class LauncherActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             pendingWidgetId = -1
             pendingWidgetHomePage = null
+            pendingWidgetPosition = null
             app.widgetController.deleteWidget(widgetId)
             Toast.makeText(this, "Android couldn't open widget setup", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun saveBoundWidget(widgetId: Int, homePage: Int?) {
+    private fun saveBoundWidget(widgetId: Int, homePage: Int?, position: NewWidgetPosition?) {
         lifecycleScope.launch {
             val dao = app.database.workspaceDao()
             val order = if (homePage == null) dao.countInContainer(WorkspaceContainer.PRE_HOME_00) + 1 else 0
@@ -609,8 +634,9 @@ class LauncherActivity : ComponentActivity() {
                     type = "WIDGET",
                     container = if (homePage == null) WorkspaceContainer.PRE_HOME_00 else WorkspaceContainer.HOME_WIDGET,
                     pageIndex = homePage ?: order,
-                    cellX = 0,
-                    cellY = order,
+                    cellX = position?.point?.x ?: 0,
+                    cellY = position?.point?.y ?: order,
+                    spanX = position?.widthPercent ?: 1,
                     appWidgetId = widgetId,
                     heightDp = 180
                 )
