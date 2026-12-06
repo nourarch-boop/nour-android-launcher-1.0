@@ -143,31 +143,3 @@ fun Modifier.launcherGestures(
         }
     }
 }
-
-/** Opens multitasking on an upward swipe starting on the bottom handle. */
-@Composable
-fun Modifier.bottomFloatingLineMultiCenterTrigger(
-    enabled: Boolean,
-    onOpenMultiCenter: () -> Unit
-): Modifier {
-    val openMultiCenter by rememberUpdatedState(onOpenMultiCenter)
-    return pointerInput(enabled) {
-        if (!enabled) return@pointerInput
-        val threshold = maxOf(24.dp.toPx(), viewConfiguration.touchSlop * 2)
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            var triggered = false
-            while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                if (change.isConsumed && !triggered) break
-                val offset = change.position - down.position
-                if (!triggered && -offset.y >= threshold && -offset.y > abs(offset.x) * 1.3f) {
-                    triggered = true
-                    openMultiCenter()
-                }
-                if (triggered) change.consume()
-            }
-        }
-    }
-}

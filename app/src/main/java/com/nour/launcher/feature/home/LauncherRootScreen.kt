@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -791,92 +790,70 @@ internal fun LauncherRootScreen(
                 onReorder = onReorderDock
             )
 
-            // Workspace page indicator and multitasking handle.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp, top = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // Keep room below the dock for the page controls and Multi Center shortcut.
+            Row(
+                modifier = Modifier.fillMaxWidth().height(43.dp),
+                horizontalArrangement = Arrangement.spacedBy(
+                    if (configuration.screenWidthDp < 360) 6.dp else 10.dp,
+                    Alignment.CenterHorizontally
+                ),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (configuration.screenWidthDp < 360) 6.dp else 10.dp)
-                ) {
-                    Text(
-                        text = "00",
-                        color = if (pagerState.currentPage == 0) plate.seed else Color.White.copy(alpha = 0.45f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { scope.launch { pagerState.animateScrollToPage(0, animationSpec = pageScrollSpec) } }
-                    )
-                    for (p in 1..homePageCount) {
-                        Box(
-                            modifier = Modifier
-                                .size(if (pagerState.currentPage == p) 8.dp else 6.dp)
-                                .clip(CircleShape)
-                                .background(if (pagerState.currentPage == p) plate.seed else Color.White.copy(alpha = 0.35f))
-                                .clickable { scope.launch { pagerState.animateScrollToPage(p, animationSpec = pageScrollSpec) } }
-                        )
-                    }
-                    // "-" Icon at bottom to remove a Home page (when > 1 page)
-                    if (homePageCount > 1) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .clickable {
-                                    val targetAfterRemove = pagerState.currentPage.coerceAtMost(homePageCount - 1)
-                                    onRemoveLastHomePage()
-                                    scope.launch { pagerState.animateScrollToPage(targetAfterRemove.coerceAtLeast(1), animationSpec = pageScrollSpec) }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("−", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
-                    // "+" Icon at bottom to add a new Home page
-                    if (homePageCount < 9) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(plate.seed.copy(alpha = 0.22f))
-                                .clickable {
-                                    onAddHomePage()
-                                    scope.launch { pagerState.animateScrollToPage(homePageCount + 1, animationSpec = pageScrollSpec) }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("+", color = plate.seed, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-                    }
-                    Text(
-                        text = "EP",
-                        color = if (pagerState.currentPage == epVisualPage) plate.seed else Color.White.copy(alpha = 0.45f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { scope.launch { pagerState.animateScrollToPage(epVisualPage, animationSpec = pageScrollSpec) } }
+                Text(
+                    text = "00",
+                    color = if (pagerState.currentPage == 0) plate.seed else Color.White.copy(alpha = 0.45f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { scope.launch { pagerState.animateScrollToPage(0, animationSpec = pageScrollSpec) } }
+                )
+                for (p in 1..homePageCount) {
+                    Box(
+                        modifier = Modifier
+                            .size(if (pagerState.currentPage == p) 8.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (pagerState.currentPage == p) plate.seed else Color.White.copy(alpha = 0.35f))
+                            .clickable { scope.launch { pagerState.animateScrollToPage(p, animationSpec = pageScrollSpec) } }
                     )
                 }
-
-                // Bottom Floating Line Pill
-                Box(
-                    modifier = Modifier
-                        .width(116.dp)
-                        .height(5.dp)
-                        .bottomFloatingLineMultiCenterTrigger(
-                            enabled = !launcherGesturesBlocked && !multiCenterVisible,
-                            onOpenMultiCenter = onOpenMultiCenter
-                        )
-                        .clickable(
-                            enabled = !launcherGesturesBlocked && !multiCenterVisible,
-                            onClickLabel = "Open multitasking",
-                            onClick = onOpenMultiCenter
-                        )
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.55f))
+                // "-" Icon at bottom to remove a Home page (when > 1 page)
+                if (homePageCount > 1) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .clickable {
+                                val targetAfterRemove = pagerState.currentPage.coerceAtMost(homePageCount - 1)
+                                onRemoveLastHomePage()
+                                scope.launch { pagerState.animateScrollToPage(targetAfterRemove.coerceAtLeast(1), animationSpec = pageScrollSpec) }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("−", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+                // "+" Icon at bottom to add a new Home page
+                if (homePageCount < 9) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(plate.seed.copy(alpha = 0.22f))
+                            .clickable {
+                                onAddHomePage()
+                                scope.launch { pagerState.animateScrollToPage(homePageCount + 1, animationSpec = pageScrollSpec) }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+", color = plate.seed, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+                Text(
+                    text = "EP",
+                    color = if (pagerState.currentPage == epVisualPage) plate.seed else Color.White.copy(alpha = 0.45f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { scope.launch { pagerState.animateScrollToPage(epVisualPage, animationSpec = pageScrollSpec) } }
                 )
             }
         }
