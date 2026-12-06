@@ -54,6 +54,7 @@ fun PreHome00Page(
     widgetController: LauncherAppWidgetController,
     onShowWidgetPicker: () -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
+    onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
     onRequestUsagePermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -76,7 +77,7 @@ fun PreHome00Page(
 
         // 2. Unlimited User-Added Stacked Android AppWidgets
         items(widgetItems, key = { it.id }) { item ->
-            WorkspaceWidgetCard(item, widgetController, onRemoveWidget)
+            WorkspaceWidgetCard(item, widgetController, onRemoveWidget, onResizeWidget)
         }
 
         // 3. "+ Add Widget" Pill at bottom of 00 Page

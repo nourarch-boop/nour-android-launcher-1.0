@@ -56,8 +56,17 @@ interface WorkspaceDao {
     @Query("UPDATE workspace_items SET cellX = :cellX, cellY = :cellY, pageIndex = :pageIndex WHERE id = :id")
     suspend fun moveItem(id: Long, pageIndex: Int, cellX: Int, cellY: Int)
 
+    @Query("UPDATE workspace_items SET spanX = :widthPercent, heightDp = :heightDp WHERE id = :id AND type = 'WIDGET'")
+    suspend fun resizeWidget(id: Long, widthPercent: Int, heightDp: Int)
+
     @Query("DELETE FROM workspace_items WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM workspace_items WHERE container = :container AND componentKey = :key AND id != :excludedId)")
+    suspend fun containsApp(container: Int, key: String, excludedId: Long): Boolean
+
+    @Query("SELECT MAX(pageIndex) FROM workspace_items WHERE container = :container")
+    suspend fun lastPosition(container: Int): Int?
 
     @Query("SELECT COUNT(*) FROM workspace_items WHERE container = :container")
     suspend fun countInContainer(container: Int): Int

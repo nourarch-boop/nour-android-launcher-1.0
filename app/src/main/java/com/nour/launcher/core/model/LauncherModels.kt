@@ -18,9 +18,9 @@ enum class IconShape(val label: String) {
     ROUNDED_CIRCLE("Rounded (Circle)")
 }
 
-/** Main Dock background style (100% Transparent by default, no bottom search bar). */
+/** Background treatment for the fixed Dock shelf. */
 enum class DockStyle(val label: String) {
-    TRANSPARENT("Transparent (Default)"),
+    TRANSPARENT("Translucent Shelf"),
     FROSTED_GLASS("Frosted Glass"),
     PILL("Pill"),
     SOLID("Solid")

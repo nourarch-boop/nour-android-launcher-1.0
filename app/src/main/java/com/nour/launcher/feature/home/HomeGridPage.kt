@@ -5,8 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -24,14 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,6 +50,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
@@ -69,7 +63,6 @@ import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.AppInfo
-import com.nour.launcher.core.model.DockStyle
 import com.nour.launcher.core.model.HomeStylePreset
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.NetworkSpeedSample
@@ -77,6 +70,7 @@ import com.nour.launcher.core.system.LauncherAppWidgetController
 import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.feature.prehome.WorkspaceWidgetCard
 import com.nour.launcher.feature.prehome.addWidgetOnLongPress
+import com.nour.launcher.feature.prehome.maximumHomeWidgetHeight
 import com.nour.launcher.core.ui.LocalNourColorPlate
 import com.nour.launcher.core.ui.NourToggleKnob
 import java.time.LocalDate
@@ -87,14 +81,12 @@ import java.time.format.DateTimeFormatter
  * - Icons can be placed at ANY (cellX, cellY) with arbitrary blank cells (zero forced top-left packing)
  * - Supports dropping icons dragged from End Page (EP) or moving/removing existing Home icons freely
  * - Frameless icons (no background boxes) at exact user-selected X * Y px
- * - 100% Transparent Main Dock by default, NO bottom search bar
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeGridPage(
     pageIndex: Int,
     itemsOnPage: List<WorkspaceItemEntity>,
-    dockEntities: List<WorkspaceItemEntity>,
     appsByKey: Map<String, AppInfo>,
     settings: LauncherSettingsState,
     speed: NetworkSpeedSample,
@@ -102,15 +94,11 @@ fun HomeGridPage(
     widgetController: LauncherAppWidgetController,
     onShowWidgetPicker: () -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
+    onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
     pendingDropApp: AppInfo?,
     movingHomeItem: WorkspaceItemEntity?,
     onDropOnCell: (Offset) -> Unit,
-    onDropInDock: () -> Unit,
-    onStartMoveHomeItem: (WorkspaceItemEntity) -> Unit,
-    onRemoveHomeItem: (WorkspaceItemEntity) -> Unit,
-    onCancelDropMode: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
-    onOpenAppDrawer: () -> Unit,
     activeDragEntityId: Long?,
     isRootDragging: Boolean,
     onCanvasBoundsChanged: (Rect) -> Unit,
@@ -142,14 +130,17 @@ fun HomeGridPage(
         }
 
         if (widgets.isNotEmpty()) {
+            val maxWidgetHeight = maximumHomeWidgetHeight(LocalConfiguration.current.screenHeightDp)
+            val shelfHeight = widgets.maxOf { it.heightDp.coerceIn(72, maxWidgetHeight) }
             LazyRow(
-                modifier = Modifier.fillMaxWidth().height(180.dp),
+                modifier = Modifier.fillMaxWidth().height(shelfHeight.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(widgets, key = { it.id }) { widget ->
                     WorkspaceWidgetCard(
-                        widget, widgetController, onRemoveWidget,
-                        modifier = Modifier.fillParentMaxWidth()
+                        widget, widgetController, onRemoveWidget, onResizeWidget,
+                        modifier = Modifier.fillParentMaxWidth(),
+                        maxHeightDp = maxWidgetHeight
                     )
                 }
             }
@@ -325,115 +316,6 @@ fun HomeGridPage(
             }
         }
 
-        // Persistent Main Dock (100% Transparent by default, NO bottom search bar)
-        val dockBg = when (settings.dockStyle) {
-            DockStyle.TRANSPARENT -> Color.Transparent
-            DockStyle.FROSTED_GLASS -> plate.smokedSurface
-            DockStyle.PILL -> plate.smokedSurfaceHigh
-            DockStyle.SOLID -> Color(0xEE10161A)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp, top = 6.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(dockBg)
-                .then(
-                    if (settings.dockStyle != DockStyle.TRANSPARENT) {
-                        Modifier.border(1.dp, plate.cardBorder, RoundedCornerShape(28.dp))
-                    } else Modifier
-                )
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (dockEntities.isEmpty() && isPlacing) {
-                Text(
-                    text = "+ Tap here to drop in Dock",
-                    color = plate.seed,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                val resolvedDock = dockEntities
-                    .mapNotNull { entity ->
-                        val app = entity.componentKey?.let { appsByKey[it] } ?: return@mapNotNull null
-                        entity to app
-                    }
-                    .take(settings.dockCount)
-                val midIndex = resolvedDock.size / 2
-                val leftDock = resolvedDock.take(midIndex)
-                val rightDock = resolvedDock.drop(midIndex)
-
-                leftDock.forEach { (entity, app) ->
-                    key("dock_${entity.id}") {
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            FramelessAppIcon(
-                                drawable = app.icon,
-                                contentDescription = app.label,
-                                widthPx = settings.iconWidthPx,
-                                heightPx = settings.iconHeightPx,
-                                iconShape = settings.iconShape,
-                                homeStyle = settings.homeStylePreset,
-                                accentColor = plate.seed,
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        if (isPlacing) onDropInDock() else onLaunchApp(app)
-                                    },
-                                    onLongClick = { onStartMoveHomeItem(entity) }
-                                )
-                            )
-                        }
-                    }
-                }
-
-                key("dock_center_app_drawer") {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
-                            .clickable { onOpenAppDrawer() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AppDrawerLauncherIcon(
-                            widthPx = settings.iconWidthPx,
-                            heightPx = settings.iconHeightPx,
-                            onClick = onOpenAppDrawer
-                        )
-                    }
-                }
-
-                rightDock.forEach { (entity, app) ->
-                    key("dock_${entity.id}") {
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            FramelessAppIcon(
-                                drawable = app.icon,
-                                contentDescription = app.label,
-                                widthPx = settings.iconWidthPx,
-                                heightPx = settings.iconHeightPx,
-                                iconShape = settings.iconShape,
-                                homeStyle = settings.homeStylePreset,
-                                accentColor = plate.seed,
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
-                                        if (isPlacing) onDropInDock() else onLaunchApp(app)
-                                    },
-                                    onLongClick = { onStartMoveHomeItem(entity) }
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -487,81 +369,6 @@ private fun HomeStyleHeader(
             ) {
                 Text(dateStr, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 Text("${speed.formattedDownload}  ·  ${speed.formattedUpload}", color = plate.seed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-/**
- * Custom Center Dock App Drawer Icon:
- * Soft white squircle with top search pill + 3x2 colorful rounded mini app tiles.
- */
-@Composable
-private fun AppDrawerLauncherIcon(
-    widthPx: Int,
-    heightPx: Int,
-    onClick: () -> Unit
-) {
-    val density = LocalDensity.current
-    val wDp = with(density) { widthPx.toDp() }
-    val hDp = with(density) { heightPx.toDp() }
-    val tileColorsRow1 = listOf(Color(0xFFFF9F43), Color(0xFFFF5E9C), Color(0xFF34D399))
-    val tileColorsRow2 = listOf(Color(0xFFC084FC), Color(0xFF60A5FA), Color(0xFFCBD5E1))
-
-    Column(
-        modifier = Modifier
-            .size(width = wDp, height = hDp)
-            .clip(RoundedCornerShape(percent = 26))
-            .background(Color(0xFFF3F4F6))
-            .border(1.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(percent = 26))
-            .clickable { onClick() }
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Top mini search bar pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(12.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color(0xFFD5D9E0))
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = "App Drawer",
-                tint = Color(0xFF6B7280),
-                modifier = Modifier.size(8.dp)
-            )
-        }
-        // Row 1 of 3 colorful mini tiles
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            tileColorsRow1.forEach { color ->
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(color)
-                )
-            }
-        }
-        // Row 2 of 3 colorful mini tiles
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            tileColorsRow2.forEach { color ->
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(color)
-                )
             }
         }
     }

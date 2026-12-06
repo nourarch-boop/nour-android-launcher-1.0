@@ -145,6 +145,7 @@ fun LauncherRootScreen(
     onGestureAction: (GestureAction, suspend (Int) -> Unit) -> Unit,
     onRequestAddWidget: (AppWidgetProviderInfo, homePage: Int?) -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
+    onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
     onRequestUsagePermission: () -> Unit,
     onRefreshHwState: () -> Unit,
     onCycleColorPlate: () -> Unit,
@@ -177,6 +178,8 @@ fun LauncherRootScreen(
     val homeWidgetsByPage = remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } }
     var widgetPickerPage by remember { mutableStateOf<Int?>(null) }
     var pendingDropApp by remember { mutableStateOf<AppInfo?>(null) }
+    var dockPicker by remember { mutableStateOf(false) }
+    var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
     var activeDragEntity by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
@@ -269,6 +272,11 @@ fun LauncherRootScreen(
             popupApp = draggedApp
             popupEntity = draggedEnt
             popupPos = dropPos
+            return
+        }
+
+        if (dockBounds.contains(dropPos)) {
+            if (draggedEnt != null) onMoveItemToDock(draggedEnt) else onPlaceAppInDock(draggedApp)
             return
         }
 
@@ -430,6 +438,7 @@ fun LauncherRootScreen(
                             widgetController = widgetController,
                             onShowWidgetPicker = { widgetPickerPage = 0 },
                             onRemoveWidget = onRemoveWidget,
+                            onResizeWidget = onResizeWidget,
                             onRequestUsagePermission = onRequestUsagePermission
                         )
 
@@ -483,7 +492,6 @@ fun LauncherRootScreen(
                             HomeGridPage(
                                 pageIndex = homeIdx,
                                 itemsOnPage = homeItemsByPage[homeIdx].orEmpty(),
-                                dockEntities = dockItems,
                                 appsByKey = appsByKey,
                                 settings = settings,
                                 speed = speed,
@@ -491,6 +499,7 @@ fun LauncherRootScreen(
                                 widgetController = widgetController,
                                 onShowWidgetPicker = { widgetPickerPage = page },
                                 onRemoveWidget = onRemoveWidget,
+                                onResizeWidget = onResizeWidget,
                                 pendingDropApp = pendingDropApp,
                                 movingHomeItem = movingHomeItem,
                                 onDropOnCell = { point ->
@@ -499,27 +508,7 @@ fun LauncherRootScreen(
                                         movingHomeItem = null
                                     }
                                 },
-                                onDropInDock = {
-                                    pendingDropApp?.let { appToAdd ->
-                                        onPlaceAppInDock(appToAdd)
-                                        pendingDropApp = null
-                                    }
-                                    movingHomeItem?.let { itemToMove ->
-                                        onMoveItemToDock(itemToMove)
-                                        movingHomeItem = null
-                                    }
-                                },
-                                onStartMoveHomeItem = { item ->
-                                    pendingDropApp = null
-                                    movingHomeItem = item
-                                },
-                                onRemoveHomeItem = onRemoveHomeItem,
-                                onCancelDropMode = {
-                                    pendingDropApp = null
-                                    movingHomeItem = null
-                                },
                                 onLaunchApp = onLaunchApp,
-                                onOpenAppDrawer = onOpenAppDrawer,
                                 activeDragEntityId = activeDragEntity?.id,
                                 isRootDragging = isDraggingIcon,
                                 onCanvasBoundsChanged = { bounds ->
@@ -548,6 +537,35 @@ fun LauncherRootScreen(
                     }
                 }
             }
+
+            WorkspaceDock(
+                items = dockItems,
+                appsByKey = appsByKey,
+                settings = settings,
+                isPlacing = pendingDropApp != null || movingHomeItem != null,
+                isDropTarget = isDraggingIcon && dockBounds.contains(dragScreenPos),
+                onBoundsChanged = { dockBounds = it },
+                onPlacePending = {
+                    pendingDropApp?.let(onPlaceAppInDock)
+                    movingHomeItem?.let(onMoveItemToDock)
+                    pendingDropApp = null
+                    movingHomeItem = null
+                },
+                onOpenDrawer = {
+                    dockPicker = false
+                    onOpenAppDrawer()
+                },
+                onAddApp = {
+                    dockPicker = true
+                    onOpenAppDrawer()
+                },
+                onLaunchApp = onLaunchApp,
+                onAppMenu = { item, app, position ->
+                    popupEntity = item
+                    popupApp = app
+                    popupPos = position
+                }
+            )
 
             // Workspace page indicator and multitasking handle.
             Column(
@@ -657,11 +675,12 @@ fun LauncherRootScreen(
         // Center Dock App Drawer (Instant-Focus Search + Most Recent + All Apps)
         AppDrawerOverlay(
             visible = drawerVisible,
+            dockPicker = dockPicker,
             searchIndex = searchIndex,
             recentApps = recentApps,
             settings = settings,
-            onLaunchApp = onLaunchApp,
-            onDragAppToHome = { appToAdd ->
+            onLaunchApp = if (dockPicker) onPlaceAppInDock else onLaunchApp,
+            onDragAppToHome = if (dockPicker) onPlaceAppInDock else { appToAdd ->
                 movingHomeItem = null
                 pendingDropApp = appToAdd
                 if (pagerState.currentPage !in 1..homePageCount) {

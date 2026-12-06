@@ -80,6 +80,7 @@ import com.nour.launcher.core.ui.LocalNourColorPlate
 @Composable
 internal fun AppDrawerOverlay(
     visible: Boolean,
+    dockPicker: Boolean,
     searchIndex: LauncherAppSearchIndex,
     recentApps: List<RecentAppCard>,
     settings: LauncherSettingsState,
@@ -152,7 +153,13 @@ internal fun AppDrawerOverlay(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search apps...", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp) },
+                    placeholder = {
+                        Text(
+                            if (dockPicker) "Add app to Dock" else "Search apps...",
+                            color = Color.White.copy(alpha = 0.55f),
+                            fontSize = 14.sp
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = plate.seed) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {

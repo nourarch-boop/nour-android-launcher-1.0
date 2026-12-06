@@ -269,7 +269,7 @@ fun SettingsScreen(
 
                     // 5. Screen Icon Count (Grid Columns & Rows + Dock) via Rotary Knobs
                     item {
-                        SettingsCard("Icons on Screen & Transparent Dock") {
+                        SettingsCard("Home Grid and Dock Shelf") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 KnobControlRow(
                                     title = "Home Columns",
@@ -295,6 +295,15 @@ fun SettingsScreen(
                                     fraction = ((settings.podGlassOpacity - 0.25f) / 0.70f).coerceIn(0f, 1f),
                                     onFractionChange = { f ->
                                         onUpdateSettings { it.copy(podGlassOpacity = 0.25f + f * 0.70f) }
+                                    }
+                                )
+                                KnobControlRow(
+                                    title = "Visible Dock Icons",
+                                    valueLabel = "${settings.dockCount}",
+                                    fraction = ((settings.dockCount - 1f) / 6f).coerceIn(0f, 1f),
+                                    steps = 6,
+                                    onFractionChange = { f ->
+                                        onUpdateSettings { it.copy(dockCount = (1 + 6 * f).roundToInt()) }
                                     }
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

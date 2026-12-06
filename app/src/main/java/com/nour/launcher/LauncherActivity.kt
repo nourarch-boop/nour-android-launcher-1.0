@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import androidx.room.withTransaction
 import com.nour.launcher.core.data.WorkspaceContainer
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.AppInfo
@@ -241,21 +242,14 @@ class LauncherActivity : ComponentActivity() {
                                     )
                                 }
                             },
-                            onPlaceAppInDock = { appToAdd ->
-                                lifecycleScope.launch {
-                                    val count = app.database.workspaceDao().countInContainer(WorkspaceContainer.DOCK)
-                                    app.database.workspaceDao().upsert(
-                                        WorkspaceItemEntity(
-                                            type = "APP",
-                                            container = WorkspaceContainer.DOCK,
-                                            pageIndex = count,
-                                            cellX = count,
-                                            cellY = 0,
-                                            componentKey = appToAdd.key
-                                        )
-                                    )
-                                }
-                            },
+                            onPlaceAppInDock = { appInfo -> placeInDock(WorkspaceItemEntity(
+                                type = "APP",
+                                container = WorkspaceContainer.DOCK,
+                                pageIndex = 0,
+                                cellX = 0,
+                                cellY = 0,
+                                componentKey = appInfo.key
+                            )) },
                             onMoveHomeItem = { item, homePageIdx, cx, cy ->
                                 lifecycleScope.launch {
                                     // Moving from Dock to Home or relocating within Home
@@ -269,19 +263,7 @@ class LauncherActivity : ComponentActivity() {
                                     )
                                 }
                             },
-                            onMoveItemToDock = { item ->
-                                lifecycleScope.launch {
-                                    val count = app.database.workspaceDao().countInContainer(WorkspaceContainer.DOCK)
-                                    app.database.workspaceDao().upsert(
-                                        item.copy(
-                                            container = WorkspaceContainer.DOCK,
-                                            pageIndex = count,
-                                            cellX = count,
-                                            cellY = 0
-                                        )
-                                    )
-                                }
-                            },
+                            onMoveItemToDock = ::placeInDock,
                             onRemoveHomeItem = { item ->
                                 lifecycleScope.launch {
                                     app.database.workspaceDao().deleteById(item.id)
@@ -303,6 +285,11 @@ class LauncherActivity : ComponentActivity() {
                                 lifecycleScope.launch {
                                     item.appWidgetId?.let { app.widgetController.deleteWidget(it) }
                                     app.database.workspaceDao().deleteById(item.id)
+                                }
+                            },
+                            onResizeWidget = { item, widthPercent, heightDp ->
+                                lifecycleScope.launch {
+                                    app.database.workspaceDao().resizeWidget(item.id, widthPercent, heightDp)
                                 }
                             },
                             onRequestUsagePermission = {
@@ -497,6 +484,25 @@ class LauncherActivity : ComponentActivity() {
                 delay(2000L)
                 volumeHudVisible = false
             }
+        }
+    }
+
+    private fun placeInDock(item: WorkspaceItemEntity) {
+        val key = item.componentKey ?: return
+        if (item.id != 0L && item.container == WorkspaceContainer.DOCK) return
+        lifecycleScope.launch {
+            val dock = WorkspaceContainer.DOCK
+            val saved = app.database.withTransaction {
+                val dao = app.database.workspaceDao()
+                if (dao.containsApp(dock, key, item.id)) {
+                    false
+                } else {
+                    val position = (dao.lastPosition(dock) ?: -1) + 1
+                    dao.upsert(item.copy(container = dock, pageIndex = position, cellX = position, cellY = 0))
+                    true
+                }
+            }
+            if (!saved) Toast.makeText(this@LauncherActivity, "Already in Dock", Toast.LENGTH_SHORT).show()
         }
     }
 
