@@ -6,6 +6,7 @@ import android.app.ActivityManager
 import android.appwidget.AppWidgetProviderInfo
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -197,7 +198,13 @@ internal fun LauncherRootScreen(
     val favoriteApps = remember(favorites) { favorites.map { it.second } }
     val favoritesFolder = favoriteItems.firstOrNull { it.type == "FOLDER" }
     val positionedFavorites by rememberUpdatedState(favoritesFolder?.takeIf { it.pageIndex in 0 until homePageCount })
-    var favoritesOpen by remember { mutableStateOf(false) }
+    var favoritesAnchor by remember { mutableStateOf<Offset?>(null) }
+    val favoritesOpen = favoritesAnchor != null
+    val workspaceAlpha by animateFloatAsState(
+        targetValue = if (favoritesOpen) .3f else 1f,
+        animationSpec = tween(180),
+        label = "Favorites background icons"
+    )
     val searchIndex = remember(apps) { LauncherAppSearchIndex(apps) }
     val homeItemsByPage by rememberUpdatedState(remember(homeItems) { homeItems.groupBy { it.pageIndex } })
     val homeWidgetsByPage by rememberUpdatedState(remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } })
@@ -486,7 +493,7 @@ internal fun LauncherRootScreen(
             activeDragApp = null
             activeDragEntity = null
             searchDragActive = false
-            favoritesOpen = false
+            favoritesAnchor = null
             widgetPickerPage = null
             activeWorkspaceDrag = null
             pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
@@ -610,7 +617,7 @@ internal fun LauncherRootScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .alpha(if (favoritesOpen) 0f else 1f)
+                    .graphicsLayer { alpha = workspaceAlpha }
                     .clipToBounds()
             ) { page ->
                 Box(
@@ -678,9 +685,9 @@ internal fun LauncherRootScreen(
                                 favoritesShortcut = { shortcutModifier ->
                                     FavoritesShortcut(
                                         favoriteApps, settings, folder = favoritesFolder,
-                                        moving = activeWorkspaceDrag?.item?.type == "FOLDER",
+                                        moving = favoritesOpen || activeWorkspaceDrag?.item?.type == "FOLDER",
                                         moveCallbacks = workspaceMoveCallbacks,
-                                        onOpen = { favoritesOpen = true },
+                                        onOpen = { favoritesAnchor = it },
                                         modifier = shortcutModifier
                                     )
                                 },
@@ -891,8 +898,9 @@ internal fun LauncherRootScreen(
             onDismiss = onDismissAppDrawer
         )
 
-        if (favoritesOpen) {
+        favoritesAnchor?.let { anchor ->
             FavoritesOverlay(
+                anchor = anchor,
                 entries = favorites,
                 searchIndex = searchIndex,
                 settings = settings,
@@ -900,7 +908,7 @@ internal fun LauncherRootScreen(
                 onRemove = onRemoveHomeItem,
                 onUninstall = onUninstallApp,
                 onLaunch = onLaunchApp,
-                onClose = { favoritesOpen = false },
+                onClose = { favoritesAnchor = null },
                 modifier = Modifier.zIndex(101f)
             )
         }
