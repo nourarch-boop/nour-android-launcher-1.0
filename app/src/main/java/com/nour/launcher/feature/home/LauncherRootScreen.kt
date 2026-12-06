@@ -127,6 +127,7 @@ internal fun LauncherRootScreen(
     dockItems: List<WorkspaceItemEntity>,
     favoriteItems: List<WorkspaceItemEntity>,
     onAddFavorite: (AppInfo) -> Unit,
+    onMoveFavorites: (WorkspaceItemEntity, Int, IntOffset) -> Unit,
     preHomeWidgets: List<WorkspaceItemEntity>,
     homeWidgets: List<WorkspaceItemEntity>,
     speed: NetworkSpeedSample,
@@ -184,26 +185,29 @@ internal fun LauncherRootScreen(
 ) {
     val plate = LocalNourColorPlate.current
     val scope = rememberCoroutineScope()
-    val homePageCount = settings.homePageCount.coerceIn(1, 9)
+    val currentSettings by rememberUpdatedState(settings)
+    val homePageCount by rememberUpdatedState(settings.homePageCount.coerceIn(1, 9))
     val epVisualPage = homePageCount + 1
     val totalPages = homePageCount + 2 // Page 0 = 00, Pages 1..homePageCount = Home, Last = EP
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { totalPages })
-    val appsByKey = remember(apps) { apps.associateBy { it.key } }
+    val appsByKey by rememberUpdatedState(remember(apps) { apps.associateBy { it.key } })
     val favorites = remember(favoriteItems, appsByKey) {
         favoriteItems.mapNotNull { item -> appsByKey[item.componentKey]?.let { item to it } }
     }
     val favoriteApps = remember(favorites) { favorites.map { it.second } }
+    val favoritesFolder = favoriteItems.firstOrNull { it.type == "FOLDER" }
+    val positionedFavorites by rememberUpdatedState(favoritesFolder?.takeIf { it.pageIndex in 0 until homePageCount })
     var favoritesOpen by remember { mutableStateOf(false) }
     val searchIndex = remember(apps) { LauncherAppSearchIndex(apps) }
-    val homeItemsByPage = remember(homeItems) { homeItems.groupBy { it.pageIndex } }
-    val homeWidgetsByPage = remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } }
+    val homeItemsByPage by rememberUpdatedState(remember(homeItems) { homeItems.groupBy { it.pageIndex } })
+    val homeWidgetsByPage by rememberUpdatedState(remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } })
     var widgetPickerPage by remember { mutableStateOf<Int?>(null) }
     var pendingDropApp by remember { mutableStateOf<AppInfo?>(null) }
     var dockPicker by remember { mutableStateOf(false) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var movingHomeItem by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
     var resizingWidget by remember { mutableStateOf(false) }
-    var activeWidgetDrag by remember { mutableStateOf<WidgetDrag?>(null) }
+    var activeWorkspaceDrag by remember { mutableStateOf<WorkspaceDrag?>(null) }
     var searchDragActive by remember { mutableStateOf(false) }
     var activeDragApp by remember { mutableStateOf<AppInfo?>(null) }
     var activeDragEntity by remember { mutableStateOf<WorkspaceItemEntity?>(null) }
@@ -224,7 +228,7 @@ internal fun LauncherRootScreen(
     var popupPos by remember { mutableStateOf(Offset.Zero) }
 
     val isDraggingIcon = activeDragApp != null
-    val isDraggingWorkspaceItem = isDraggingIcon || activeWidgetDrag != null
+    val isDraggingWorkspaceItem = isDraggingIcon || activeWorkspaceDrag != null
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val rootContext = LocalContext.current
@@ -245,7 +249,7 @@ internal fun LauncherRootScreen(
     val dragX = dragScreenPos.x - rootOrigin.x
     val dragEdge = when {
         !isDraggingWorkspaceItem || (dragScreenPos - dragStartPos).getDistance() < edgeDragSlop -> 0
-        activeWidgetDrag != null && (dragScreenPos.x - dragStartPos.x).absoluteValue < edgeDragSlop -> 0
+        activeWorkspaceDrag != null && (dragScreenPos.x - dragStartPos.x).absoluteValue < edgeDragSlop -> 0
         dragX < edgeWidth -> -1
         dragX > rootWidthPx - edgeWidth -> 1
         else -> 0
@@ -271,10 +275,18 @@ internal fun LauncherRootScreen(
         }
     }
 
+    fun favoritesBoundsOnPage(page: Int): Rect? {
+        val folder = positionedFavorites?.takeIf { it.pageIndex == page } ?: return null
+        val workspace = homeWorkspaceBounds[page]?.takeUnless { it.isEmpty } ?: return null
+        val size = with(density) { FavoritesShortcutSize.roundToPx().toFloat() }
+        return favoritesBounds(folder, workspace, size)
+    }
+
     fun placementFor(page: Int, bounds: Rect) = HomeIconPlacement(
         bounds.width.roundToInt(), bounds.height.roundToInt(),
-        settings.iconWidthPx, settings.iconHeightPx, settings.gridColumns, settings.gridRows,
-        placedWidgetBounds(page).values.map { it.translate(-bounds.topLeft) }
+        currentSettings.iconWidthPx, currentSettings.iconHeightPx, currentSettings.gridColumns, currentSettings.gridRows,
+        (placedWidgetBounds(page).values + listOfNotNull(favoritesBoundsOnPage(page)))
+            .map { it.translate(-bounds.topLeft) }
     )
 
     fun pageItems(page: Int) = homeItemsByPage[page].orEmpty().filter { it.componentKey in appsByKey }
@@ -289,7 +301,8 @@ internal fun LauncherRootScreen(
     fun findNewWidgetPosition(page: Int, provider: AppWidgetProviderInfo): NewWidgetPosition? {
         val workspace = homeWorkspaceBounds[page]?.takeUnless { it.isEmpty } ?: return null
         val canvas = homeCanvasBounds[page]?.takeUnless { it.isEmpty } ?: return null
-        val obstacles = placedWidgetBounds(page).values + iconBoundsForPage(page, canvas)
+        val obstacles = placedWidgetBounds(page).values + listOfNotNull(favoritesBoundsOnPage(page)) +
+            iconBoundsForPage(page, canvas)
         val height = with(density) { minOf(180, maxWidgetHeight).dp.roundToPx().toFloat() }
         val minWidth = ceil(provider.minWidth / workspace.width * 100f).toInt().coerceIn(40, 100)
         val widths = ((100 downTo minWidth step 10).toList() + minWidth).distinct()
@@ -318,19 +331,23 @@ internal fun LauncherRootScreen(
         return null
     }
 
-    fun widgetDropTarget(page: Int, drag: WidgetDrag): Pair<Rect, Boolean>? {
+    fun workspaceDropTarget(page: Int, drag: WorkspaceDrag): Pair<Rect, Boolean>? {
         val workspace = homeWorkspaceBounds[page]?.takeUnless { it.isEmpty } ?: return null
         val iconCanvas = homeCanvasBounds[page]?.takeUnless { it.isEmpty } ?: return null
-        if (!workspace.contains(dragScreenPos) || pagerState.isScrollInProgress) return null
+        if (!workspace.contains(dragScreenPos) || pagerState.isScrollInProgress ||
+            drag.size.width > workspace.width || drag.size.height > workspace.height
+        ) return null
 
-        val target = widgetPosition(workspace, drag.size, dragScreenPos - drag.gripOffset)
+        val target = boundedWorkspaceRect(workspace, drag.size, dragScreenPos - drag.gripOffset)
         val hasOtherShelfWidgets = homeWidgetsByPage[page].orEmpty().any {
             !it.hasWidgetPosition && it.id != drag.item.id
         }
         val shelfClear = !hasOtherShelfWidgets || target.top >= iconCanvas.top
         val otherWidgets = placedWidgetBounds(page).filterKeys { it != drag.item.id }
+        val fixedFavorites = if (drag.item.type == "FOLDER") null else favoritesBoundsOnPage(page)
         val iconRects = iconBoundsForPage(page, iconCanvas)
-        val free = shelfClear && otherWidgets.values.none(target::overlaps) && iconRects.none(target::overlaps)
+        val free = shelfClear && otherWidgets.values.none(target::overlaps) &&
+            (fixedFavorites == null || !target.overlaps(fixedFavorites)) && iconRects.none(target::overlaps)
         return target to free
     }
 
@@ -356,36 +373,40 @@ internal fun LauncherRootScreen(
         }
     }
 
-    fun finishWidgetDrag(completed: Boolean) {
-        val drag = activeWidgetDrag ?: return
-        activeWidgetDrag = null
+    fun finishWorkspaceDrag(completed: Boolean) {
+        val drag = activeWorkspaceDrag ?: return
+        activeWorkspaceDrag = null
         if (!completed || pagerState.currentPage !in 1..homePageCount) return
         val page = pagerState.currentPage - 1
         val workspace = homeWorkspaceBounds[page] ?: return
-        val (target, isFree) = widgetDropTarget(page, drag) ?: return
+        val (target, isFree) = workspaceDropTarget(page, drag) ?: return
         if (isFree) {
             val stored = IntOffset(
                 encodeFreeCoord(target.left - workspace.left, workspace.width),
                 encodeFreeCoord(target.top - workspace.top, workspace.height)
             )
-            onMoveWidget(drag.item, page, stored, rebaseIconsAfterShelfMove(drag.item))
+            if (drag.item.type == "FOLDER") {
+                onMoveFavorites(drag.item, page, stored)
+            } else {
+                onMoveWidget(drag.item, page, stored, rebaseIconsAfterShelfMove(drag.item))
+            }
         } else {
             Toast.makeText(rootContext, "That spot is occupied", Toast.LENGTH_SHORT).show()
         }
     }
 
-    val widgetMoveCallbacks = WidgetMoveCallbacks(
+    val workspaceMoveCallbacks = WorkspaceMoveCallbacks(
         start = { drag, point ->
             popupApp = null
             popupEntity = null
             pendingDropApp = null
             movingHomeItem = null
-            activeWidgetDrag = drag
+            activeWorkspaceDrag = drag
             dragStartPos = point
             dragScreenPos = point
         },
         moveBy = ::moveDragBy,
-        finish = ::finishWidgetDrag
+        finish = ::finishWorkspaceDrag
     )
 
     fun placeOnHome(page: Int, point: Offset, app: AppInfo?, item: WorkspaceItemEntity?): Boolean {
@@ -467,7 +488,7 @@ internal fun LauncherRootScreen(
             searchDragActive = false
             favoritesOpen = false
             widgetPickerPage = null
-            activeWidgetDrag = null
+            activeWorkspaceDrag = null
             pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
         }
     }
@@ -654,9 +675,17 @@ internal fun LauncherRootScreen(
                             val homeIdx = page - 1
                             HomeGridPage(
                                 pageIndex = homeIdx,
-                                favoritesShortcut = {
-                                    FavoritesShortcut(favoriteApps, settings, onOpen = { favoritesOpen = true })
+                                favoritesShortcut = { shortcutModifier ->
+                                    FavoritesShortcut(
+                                        favoriteApps, settings, folder = favoritesFolder,
+                                        moving = activeWorkspaceDrag?.item?.type == "FOLDER",
+                                        moveCallbacks = workspaceMoveCallbacks,
+                                        onOpen = { favoritesOpen = true },
+                                        modifier = shortcutModifier
+                                    )
                                 },
+                                showDefaultFavorites = positionedFavorites == null && homeIdx == 0,
+                                positionedFavorites = positionedFavorites?.takeIf { it.pageIndex == homeIdx },
                                 itemsOnPage = homeItemsByPage[homeIdx].orEmpty(),
                                 appsByKey = appsByKey,
                                 settings = settings,
@@ -667,8 +696,8 @@ internal fun LauncherRootScreen(
                                 onRemoveWidget = onRemoveWidget,
                                 onResizeWidget = onResizeWidget,
                                 onWidgetResizeDragChanged = { resizingWidget = it },
-                                widgetMoveCallbacks = widgetMoveCallbacks,
-                                movingWidgetId = activeWidgetDrag?.item?.id,
+                                workspaceMoveCallbacks = workspaceMoveCallbacks,
+                                movingWidgetId = activeWorkspaceDrag?.item?.id,
                                 onWorkspaceBoundsChanged = { bounds -> homeWorkspaceBounds[homeIdx] = bounds },
                                 pendingDropApp = pendingDropApp,
                                 movingHomeItem = movingHomeItem,
@@ -968,8 +997,8 @@ internal fun LauncherRootScreen(
                 }
             }
 
-        activeWidgetDrag?.let { drag ->
-            val (target, isFree) = widgetDropTarget(pagerState.currentPage - 1, drag)
+        activeWorkspaceDrag?.let { drag ->
+            val (target, isFree) = workspaceDropTarget(pagerState.currentPage - 1, drag)
                 ?: (Rect(dragScreenPos - drag.gripOffset, drag.size) to false)
             val position = target.topLeft - rootOrigin
             val outline = if (isFree) Color(0xFF69E6A4) else Color(0xFFFB7185)
@@ -978,9 +1007,14 @@ internal fun LauncherRootScreen(
                     .offset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
                     .size(with(density) { target.width.toDp() }, with(density) { target.height.toDp() })
                     .border(2.dp, outline, RoundedCornerShape(12.dp))
-                    .background(outline.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .background(outline.copy(alpha = 0.12f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                drag.image?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize().alpha(0.85f)) }
+                if (drag.item.type == "FOLDER") {
+                    FavoritesRing(favoriteApps, settings, Modifier.alpha(.9f))
+                } else {
+                    drag.image?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize().alpha(0.85f)) }
+                }
             }
         }
 

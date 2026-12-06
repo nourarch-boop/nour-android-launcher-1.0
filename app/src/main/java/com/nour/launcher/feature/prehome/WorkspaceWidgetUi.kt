@@ -84,8 +84,8 @@ import androidx.core.view.drawToBitmap
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.system.LauncherAppWidgetController
 import com.nour.launcher.core.ui.LocalNourColorPlate
-import com.nour.launcher.feature.home.WidgetDrag
-import com.nour.launcher.feature.home.WidgetMoveCallbacks
+import com.nour.launcher.feature.home.WorkspaceDrag
+import com.nour.launcher.feature.home.WorkspaceMoveCallbacks
 import com.nour.launcher.feature.home.widgetWidthPercent
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -144,7 +144,7 @@ internal fun WorkspaceWidgetCard(
     maxHeightDp: Int = 480,
     positionForSize: ((widthPercent: Float, heightPx: Float) -> IntOffset)? = null,
     canResizeTo: (widthPercent: Float, heightPx: Float) -> Boolean = { _, _ -> true },
-    moveCallbacks: WidgetMoveCallbacks? = null,
+    moveCallbacks: WorkspaceMoveCallbacks? = null,
     moving: Boolean = false,
     onResizeDragChanged: (Boolean) -> Unit = {}
 ) {
@@ -329,7 +329,7 @@ internal fun WorkspaceWidgetCard(
                                     runCatching { view.drawToBitmap().asImageBitmap() }.getOrNull()
                                 }
                                 down.consume()
-                                callbacks.start(WidgetDrag(latestItem, size, start - topLeft, image), start)
+                                callbacks.start(WorkspaceDrag(latestItem, size, start - topLeft, image), start)
                                 var completed = false
                                 var travel = Offset.Zero
                                 try {

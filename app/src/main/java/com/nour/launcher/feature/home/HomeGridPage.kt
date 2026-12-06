@@ -89,7 +89,9 @@ import kotlin.math.roundToInt
 @Composable
 internal fun HomeGridPage(
     pageIndex: Int,
-    favoritesShortcut: @Composable () -> Unit,
+    favoritesShortcut: @Composable (Modifier) -> Unit,
+    showDefaultFavorites: Boolean,
+    positionedFavorites: WorkspaceItemEntity?,
     itemsOnPage: List<WorkspaceItemEntity>,
     appsByKey: Map<String, AppInfo>,
     settings: LauncherSettingsState,
@@ -100,7 +102,7 @@ internal fun HomeGridPage(
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
     onWidgetResizeDragChanged: (Boolean) -> Unit,
-    widgetMoveCallbacks: WidgetMoveCallbacks,
+    workspaceMoveCallbacks: WorkspaceMoveCallbacks,
     movingWidgetId: Long?,
     onWorkspaceBoundsChanged: (Rect) -> Unit,
     pendingDropApp: AppInfo?,
@@ -128,7 +130,10 @@ internal fun HomeGridPage(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         if (pageIndex == 0) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = FavoritesShortcutSize),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 HomeStyleHeader(
                     preset = settings.homeStylePreset,
                     speed = speed,
@@ -136,7 +141,7 @@ internal fun HomeGridPage(
                     onCleanRam = onCleanRam,
                     modifier = Modifier.weight(1f)
                 )
-                favoritesShortcut()
+                if (showDefaultFavorites) favoritesShortcut(Modifier)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -150,6 +155,10 @@ internal fun HomeGridPage(
         val occupiedWidgets = placedWidgets.associate { widget ->
             widget.id to savedWidgetBounds(widget, workspaceBounds, maxWidgetHeight, density)
         }
+
+        val favoriteSizePx = with(density) { FavoritesShortcutSize.roundToPx().toFloat() }
+        val favoriteRect = positionedFavorites?.let { favoritesBounds(it, workspaceBounds, favoriteSizePx) }
+        val occupiedOverlays = occupiedWidgets.values + listOfNotNull(favoriteRect)
 
         Box(
             Modifier.fillMaxWidth().weight(1f).onGloballyPositioned { coords ->
@@ -172,7 +181,10 @@ internal fun HomeGridPage(
                                 modifier = Modifier.fillParentMaxWidth(),
                                 maxHeightDp = maxWidgetHeight,
                                 onResizeDragChanged = onWidgetResizeDragChanged,
-                                moveCallbacks = widgetMoveCallbacks,
+                                canResizeTo = { _, heightPx ->
+                                    favoriteRect == null || workspaceBounds.top + heightPx <= favoriteRect.top
+                                },
+                                moveCallbacks = workspaceMoveCallbacks,
                                 moving = movingWidgetId == widget.id
                             )
                         }
@@ -198,14 +210,14 @@ internal fun HomeGridPage(
                             } else Modifier
                         )
                 ) {
-                    val widgetObstacles = occupiedWidgets.values.map { it.translate(-canvasBounds.topLeft) }
+                    val overlayObstacles = occupiedOverlays.map { it.translate(-canvasBounds.topLeft) }
                     val placement = HomeIconPlacement(
                         constraints.maxWidth, constraints.maxHeight, settings.iconWidthPx,
-                        settings.iconHeightPx, settings.gridColumns, settings.gridRows, widgetObstacles
+                        settings.iconHeightPx, settings.gridColumns, settings.gridRows, overlayObstacles
                     )
                     val visibleItems = visibleApps
                     val positions = remember(visibleItems, constraints, settings.iconWidthPx, settings.iconHeightPx,
-                        settings.gridColumns, settings.gridRows, widgetObstacles) { placement.resolve(visibleItems) }
+                        settings.gridColumns, settings.gridRows, overlayObstacles) { placement.resolve(visibleItems) }
                     val slotWDp = with(density) { placement.slotWidth.toDp() }
                     val slotHDp = with(density) { placement.slotHeight.toDp() }
 
@@ -354,9 +366,9 @@ internal fun HomeGridPage(
                 val iconPlacement = HomeIconPlacement(
                     canvasBounds.width.roundToInt(), canvasBounds.height.roundToInt(),
                     settings.iconWidthPx, settings.iconHeightPx, settings.gridColumns, settings.gridRows,
-                    occupiedWidgets.values.map { it.translate(-canvasBounds.topLeft) }
+                    occupiedOverlays.map { it.translate(-canvasBounds.topLeft) }
                 )
-                val occupiedIcons = remember(visibleApps, canvasBounds, occupiedWidgets, settings.iconWidthPx,
+                val occupiedIcons = remember(visibleApps, canvasBounds, occupiedOverlays, settings.iconWidthPx,
                     settings.iconHeightPx, settings.gridColumns, settings.gridRows) {
                     iconPlacement.resolve(visibleApps).values.map {
                         iconPlacement.slotBounds(it).translate(canvasBounds.topLeft)
@@ -377,15 +389,23 @@ internal fun HomeGridPage(
                                 val candidate = widgetBounds(widget, workspaceBounds, width, height)
                                 val shelfBottom = if (shelfWidgets.isEmpty()) workspaceBounds.top else canvasBounds.top
                                 candidate.top >= shelfBottom - 0.5f &&
+                                    (favoriteRect == null || !candidate.overlaps(favoriteRect)) &&
                                     occupiedIcons.none(candidate::overlaps) &&
                                     occupiedWidgets.none { (id, bounds) -> id != widget.id && candidate.overlaps(bounds) }
                             },
-                            moveCallbacks = widgetMoveCallbacks,
+                            moveCallbacks = workspaceMoveCallbacks,
                             moving = movingWidgetId == widget.id
                         )
                     }
                 }
             }
+            if (favoriteRect != null && !favoriteRect.isEmpty) {
+                favoritesShortcut(Modifier.offset {
+                    val offset = favoriteRect.topLeft - workspaceBounds.topLeft
+                    IntOffset(offset.x.roundToInt(), offset.y.roundToInt())
+                })
+            }
+
         }
     }
 }

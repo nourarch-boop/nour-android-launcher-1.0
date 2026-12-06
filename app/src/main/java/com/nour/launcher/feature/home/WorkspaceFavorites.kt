@@ -9,6 +9,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,16 +48,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +90,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal const val MAX_FAVORITES = 8
+internal val FavoritesShortcutSize = 84.dp
 
 private fun orbitPosition(index: Int, count: Int, radiusPx: Float): Offset {
     val angle = -PI / 2 + 2 * PI * index / count
@@ -90,13 +103,72 @@ private val wallpaperShadow = Shadow(Color.Black.copy(alpha = 0.9f), Offset(0f, 
 internal fun FavoritesShortcut(
     apps: List<AppInfo>,
     settings: LauncherSettingsState,
+    folder: WorkspaceItemEntity?,
+    moving: Boolean,
+    moveCallbacks: WorkspaceMoveCallbacks,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val item by rememberUpdatedState(folder)
+    val movement by rememberUpdatedState(moveCallbacks)
+    val haptic = LocalHapticFeedback.current
+
+    FavoritesRing(
+        apps, settings,
+        modifier
+            .onGloballyPositioned { coordinates = it }
+            .alpha(if (moving) 0f else 1f)
+            .pointerInput(folder?.id) {
+                awaitEachGesture {
+                    val target = item ?: return@awaitEachGesture
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                    val origin = coordinates?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                    val point = origin.localToWindow(held.position)
+                    val size = Size(origin.size.width.toFloat(), origin.size.height.toFloat())
+                    held.consume()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    movement.start(WorkspaceDrag(target, size, held.position, image = null), point)
+                    var released = false
+                    var maxDistance = 0f
+                    var previous = point
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial)
+                                .changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            val current = coordinates?.takeIf { it.isAttached }?.localToWindow(change.position)
+                            if (current != null && current.x.isFinite() && current.y.isFinite()) {
+                                movement.moveBy(current - previous)
+                                previous = current
+                                maxDistance = maxOf(maxDistance, (current - point).getDistance())
+                            }
+                            change.consume()
+                            if (!change.pressed) {
+                                released = true
+                                break
+                            }
+                        }
+                    } finally {
+                        movement.finish(released && maxDistance >= viewConfiguration.touchSlop)
+                    }
+                }
+            }
+            .clickable(role = Role.Button, onClickLabel = "Open Favorites", onClick = onOpen)
+    )
+}
+
+@Composable
+internal fun FavoritesRing(
+    apps: List<AppInfo>,
+    settings: LauncherSettingsState,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val radius = with(density) { 29.dp.toPx() }
     Box(
-        modifier.size(84.dp).clickable(role = Role.Button, onClickLabel = "Open Favorites", onClick = onOpen),
+        modifier.size(FavoritesShortcutSize),
         contentAlignment = Alignment.Center
     ) {
         apps.forEachIndexed { index, app ->

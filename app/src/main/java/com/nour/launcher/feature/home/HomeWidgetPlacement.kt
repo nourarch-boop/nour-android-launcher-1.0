@@ -15,7 +15,7 @@ internal val WorkspaceItemEntity.hasWidgetPosition: Boolean
 internal val WorkspaceItemEntity.widgetWidthPercent: Int
     get() = spanX.takeIf { it in 40..100 } ?: 100
 
-internal fun widgetPosition(
+internal fun boundedWorkspaceRect(
     bounds: Rect,
     size: Size,
     topLeft: Offset
@@ -32,7 +32,7 @@ internal fun widgetBounds(
     workspace: Rect,
     widthPercent: Float,
     heightPx: Float
-): Rect = widgetPosition(
+): Rect = boundedWorkspaceRect(
     workspace,
     Size(workspace.width * widthPercent / 100f, heightPx.coerceAtMost(workspace.height)),
     workspace.topLeft + Offset(
@@ -53,15 +53,30 @@ internal fun savedWidgetBounds(
     with(density) { item.heightDp.coerceIn(72, maxHeightDp).dp.toPx() }
 )
 
-internal data class WidgetDrag(
+internal fun favoritesBounds(
+    folder: WorkspaceItemEntity,
+    workspace: Rect,
+    size: Float
+): Rect {
+    val side = minOf(size, workspace.width, workspace.height).coerceAtLeast(0f)
+    return boundedWorkspaceRect(
+        workspace, Size(side, side),
+        workspace.topLeft + Offset(
+            decodeFreeCoord(folder.cellX, 1, workspace.width, 0f),
+            decodeFreeCoord(folder.cellY, 1, workspace.height, 0f)
+        )
+    )
+}
+
+internal data class WorkspaceDrag(
     val item: WorkspaceItemEntity,
     val size: Size,
     val gripOffset: Offset,
     val image: ImageBitmap?
 )
 
-internal data class WidgetMoveCallbacks(
-    val start: (WidgetDrag, Offset) -> Unit,
+internal data class WorkspaceMoveCallbacks(
+    val start: (WorkspaceDrag, Offset) -> Unit,
     val moveBy: (Offset) -> Unit,
     val finish: (Boolean) -> Unit
 )

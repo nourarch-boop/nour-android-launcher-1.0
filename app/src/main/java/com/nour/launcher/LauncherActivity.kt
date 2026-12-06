@@ -277,6 +277,11 @@ class LauncherActivity : ComponentActivity() {
                             dockItems = dockItems,
                             favoriteItems = favoriteItems,
                             onAddFavorite = ::addFavorite,
+                            onMoveFavorites = { folder, page, position ->
+                                lifecycleScope.launch {
+                                    app.database.workspaceDao().moveItem(folder.id, page, position.x, position.y)
+                                }
+                            },
                             preHomeWidgets = preHomeWidgets,
                             homeWidgets = homeWidgets,
                             speed = speed,
@@ -363,6 +368,11 @@ class LauncherActivity : ComponentActivity() {
                             },
                             onRemoveLastHomePage = {
                                 lifecycleScope.launch {
+                                    val dao = app.database.workspaceDao()
+                                    val lastPage = (settings.homePageCount - 1).coerceAtLeast(1)
+                                    dao.listByContainer(WorkspaceContainer.FAVORITES)
+                                        .firstOrNull { it.type == "FOLDER" && it.pageIndex >= lastPage }
+                                        ?.let { dao.moveItem(it.id, pageIndex = -1, cellX = 0, cellY = 0) }
                                     app.preferences.updateSettings { it.copy(homePageCount = (it.homePageCount - 1).coerceAtLeast(1)) }
                                 }
                             },
