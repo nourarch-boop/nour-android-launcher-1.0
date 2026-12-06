@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
@@ -39,9 +40,6 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,15 +56,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -76,6 +75,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1217,25 +1218,31 @@ internal fun LauncherRootScreen(
 
 @Composable
 private fun MultiCenterShortcut(open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val plate = LocalNourColorPlate.current
-    val contrastingColor = if (plate.seed.luminance() >= .18f) Color(0xFF0A181A) else Color.White
-    val shape = RoundedCornerShape(14.dp)
+    val accent = LocalNourColorPlate.current.seed
+    val label = if (open) "Close Multi Center" else "Open Multi Center"
     Box(
-        modifier = modifier.size(48.dp).clip(RoundedCornerShape(18.dp))
-            .clickable(role = Role.Button, onClick = onClick),
+        modifier = modifier.size(48.dp)
+            .semantics { contentDescription = label }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.size(38.dp)
-                .background(if (open) plate.seed else lerp(contrastingColor, plate.seed, .12f), shape)
-                .border(1.dp, plate.seed.copy(alpha = .60f), shape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = if (open) "Close Multi Center" else "Open Multi Center",
-                tint = if (open) contrastingColor else plate.seed,
-                modifier = Modifier.size(20.dp)
+        Canvas(Modifier.size(32.dp)) {
+            val unit = size.width / 24f
+            val stroke = 2 * unit
+            // The two exposed card edges lead into the outlined front card.
+            drawLine(accent, Offset(2 * unit, 7 * unit), Offset(2 * unit, 17 * unit), stroke, StrokeCap.Round)
+            drawLine(accent, Offset(6 * unit, 5 * unit), Offset(6 * unit, 19 * unit), stroke, StrokeCap.Round)
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(10 * unit, 3 * unit),
+                size = Size(12 * unit, 18 * unit),
+                cornerRadius = CornerRadius(2 * unit),
+                style = Stroke(width = stroke)
             )
         }
     }
