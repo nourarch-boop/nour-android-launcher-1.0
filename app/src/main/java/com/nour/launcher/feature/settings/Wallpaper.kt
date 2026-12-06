@@ -7,7 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -85,12 +85,48 @@ internal fun WallpaperPhoto(photo: ImageBitmap, s: LauncherSettingsState) {
 }
 
 @Composable
-internal fun WallpaperPreview(photo: ImageBitmap?, s: LauncherSettingsState, focus: (Float,Float)->Unit) {
+internal fun WallpaperPreview(photo: ImageBitmap?, s: LauncherSettingsState, focus: (Float, Float, Float) -> Unit) {
     val config = LocalConfiguration.current
-    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-        Box(Modifier.height((config.screenHeightDp*.28f).dp).aspectRatio(config.screenWidthDp.toFloat()/config.screenHeightDp)
-            .background(Color.DarkGray).pointerInput(photo) { detectTapGestures { focus((it.x/size.width).coerceIn(0f,1f),(it.y/size.height).coerceIn(0f,1f)) } },contentAlignment=Alignment.Center) {
-            if(photo != null) WallpaperPhoto(photo,s) else Text(if(s.wallpaperUri.isEmpty()) "System wallpaper" else "Loading photo", color=Color.White)
+    var x by remember(s.wallpaperUri, s.wallpaperX) { mutableFloatStateOf(s.wallpaperX) }
+    var y by remember(s.wallpaperUri, s.wallpaperY) { mutableFloatStateOf(s.wallpaperY) }
+    var zoom by remember(s.wallpaperUri, s.wallpaperZoom) { mutableFloatStateOf(s.wallpaperZoom) }
+    val save by rememberUpdatedState(focus)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.height((config.screenHeightDp * .36f).dp)
+            .aspectRatio(config.screenWidthDp.toFloat() / config.screenHeightDp)
+            .background(Color.DarkGray).pointerInput(photo, s.wallpaperStretch, s.wallpaperZoom, s.wallpaperX, s.wallpaperY) {
+                val image = photo ?: return@pointerInput
+                val scale = maxOf(size.width.toFloat()/image.width, size.height.toFloat()/image.height)
+                val baseW = if (s.wallpaperStretch) size.width.toFloat() else image.width * scale
+                val baseH = if (s.wallpaperStretch) size.height.toFloat() else image.height * scale
+                awaitEachGesture {
+                    awaitFirstDown()
+                    var changed = false
+                    do {
+                        val event = awaitPointerEvent()
+                        val pan = event.calculatePan()
+                        val pinch = event.calculateZoom()
+                        if (pan != androidx.compose.ui.geometry.Offset.Zero || pinch != 1f) {
+                            val center = event.calculateCentroid(useCurrent = false)
+                            val oldScale = 1f + 2f * zoom
+                            val newScale = (oldScale * pinch).coerceIn(1f, 3f)
+                            fun anchor(old: Float, base: Float, viewport: Int, pivot: Float, delta: Float): Float {
+                                val overflow = base * newScale - viewport
+                                if (overflow < .01f) return old
+                                val coordinate = pivot + old * (base * oldScale - viewport)
+                                return ((coordinate * newScale / oldScale - pivot - delta) / overflow).coerceIn(0f, 1f)
+                            }
+                            x = anchor(x, baseW, size.width, center.x, pan.x)
+                            y = anchor(y, baseH, size.height, center.y, pan.y)
+                            zoom = (newScale - 1f) / 2f
+                            event.changes.forEach { it.consume() }
+                            changed = true
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (changed) save(x, y, zoom)
+                }
+            }, contentAlignment = Alignment.Center) {
+            if (photo != null) WallpaperPhoto(photo, s.copy(wallpaperX=x, wallpaperY=y, wallpaperZoom=zoom)) else Text(if(s.wallpaperUri.isEmpty()) "System wallpaper" else "Loading photo", color=Color.White)
         }
     }
 }
@@ -111,7 +147,7 @@ internal fun WallpaperOptions(s: LauncherSettingsState, update: ((LauncherSettin
                 TextButton(onClick={ update { it.copy(wallpaperStretch=false) } }) { Text(if(!s.wallpaperStretch) "✓ Crop" else "Crop") }
                 TextButton(onClick={ update { it.copy(wallpaperStretch=true) } }) { Text(if(s.wallpaperStretch) "✓ Stretch" else "Stretch") }
             }
-            Text("Tap the preview to position the crop.", color=Color.White)
+            Text("Pinch to zoom. Drag the photo to frame your wallpaper.", color=Color.White)
             KnobControlRow("Zoom","%.1f×".format(1+2*s.wallpaperZoom),s.wallpaperZoom) { v -> update { it.copy(wallpaperZoom=v) } }
             KnobControlRow("Blur","${(100*s.wallpaperBlur).roundToInt()}%",s.wallpaperBlur) { v -> update { it.copy(wallpaperBlur=v) } }
             TextButton(onClick={ update { it.copy(wallpaperUri="",wallpaperBlur=0f) } }) { Text("Use system wallpaper") }

@@ -282,8 +282,8 @@ class LauncherActivity : ComponentActivity() {
                             soundBarsAllowed = soundBarsAllowed,
                             onRequestSoundBars = ::requestSoundBarsAccess,
                             wallpaperPreview = {
-                                com.nour.launcher.feature.settings.WallpaperPreview(photo, settings) { x,y ->
-                                    lifecycleScope.launch { app.preferences.updateSettings { it.copy(wallpaperX=x, wallpaperY=y) } }
+                                com.nour.launcher.feature.settings.WallpaperPreview(photo, settings) { x, y, zoom ->
+                                    lifecycleScope.launch { app.preferences.updateSettings { it.copy(wallpaperX=x, wallpaperY=y, wallpaperZoom=zoom) } }
                                 }
                             },
                             volumePreview = {
