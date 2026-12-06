@@ -249,14 +249,14 @@ fun LauncherRootScreen(
         return true
     }
 
-    fun finishRootDrag(didDrag: Boolean) {
+    fun finishRootDrag(didDrag: Boolean?) {
         val draggedApp = activeDragApp
         val draggedEnt = activeDragEntity
         val dropPos = dragScreenPos
         activeDragApp = null
         activeDragEntity = null
 
-        if (draggedApp == null) return
+        if (draggedApp == null || didDrag == null) return
 
         android.util.Log.d("NourDrag", "FINISH didDrag=$didDrag app=${draggedApp.label} page=${pagerState.currentPage} dropPos=$dropPos bounds=$homeCanvasBounds")
         if (!didDrag) {
@@ -444,8 +444,8 @@ fun LauncherRootScreen(
                                 dragScreenPos = startPos
                                 dragStartPos = startPos
                             },
-                            onUpdateRootDragFromEp = { delta ->
-                                dragScreenPos += delta
+                            onUpdateRootDragFromEp = { position ->
+                                dragScreenPos = position
                             },
                             onEndRootDragFromEp = { didDrag ->
                                 finishRootDrag(didDrag)

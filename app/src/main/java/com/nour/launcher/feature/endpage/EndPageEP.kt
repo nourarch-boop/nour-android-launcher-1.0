@@ -3,6 +3,7 @@ package com.nour.launcher.feature.endpage
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -10,10 +11,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,12 +76,17 @@ fun EndPageEP(
     onLaunchApp: (AppInfo) -> Unit,
     onDragAppToHome: (AppInfo) -> Unit,
     onStartRootDragFromEp: (app: AppInfo, startScreenPos: Offset) -> Unit,
-    onUpdateRootDragFromEp: (delta: Offset) -> Unit,
-    onEndRootDragFromEp: (didDrag: Boolean) -> Unit,
+    onUpdateRootDragFromEp: (positionInWindow: Offset) -> Unit,
+    onEndRootDragFromEp: (didDrag: Boolean?) -> Unit,
     onBatchAddAppsToHome: (List<AppInfo>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val startDrag: (AppInfo, Offset) -> Unit = { app, position ->
+        keyboard?.hide()
+        onStartRootDragFromEp(app, position)
+    }
     var query by remember { mutableStateOf("") }
     var expandedCategory by remember { mutableStateOf<Pair<String, List<AppInfo>>?>(null) }
     var multiSelectMode by remember { mutableStateOf(false) }
@@ -185,9 +192,13 @@ fun EndPageEP(
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(if (isSelected) plate.seed.copy(alpha = 0.22f) else plate.smokedSurface.copy(alpha = settings.podGlassOpacity))
                                 .border(1.dp, if (isSelected) plate.seed else plate.cardBorder, RoundedCornerShape(18.dp))
-                                .combinedClickable(
-                                    onClick = { if (multiSelectMode) toggleSelect(app) else onLaunchApp(app) },
-                                    onLongClick = { onDragAppToHome(app) }
+                                .endPageAppDrag(
+                                    app = app,
+                                    onTap = { if (multiSelectMode) toggleSelect(app) else onLaunchApp(app) },
+                                    onStart = startDrag,
+                                    onMove = onUpdateRootDragFromEp,
+                                    onEnd = onEndRootDragFromEp,
+                                    onHoldWithoutMove = { onDragAppToHome(app) }
                                 )
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -258,54 +269,21 @@ fun EndPageEP(
                                         for (slot in 0..1) {
                                             val app = catApps.getOrNull(slot)
                                             val isSelected = app != null && app.key in selectedKeys
-                                            val haptic = LocalHapticFeedback.current
-                                            var slotCoords by remember(app?.key) { mutableStateOf<LayoutCoordinates?>(null) }
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .fillMaxSize()
-                                                    .onGloballyPositioned { slotCoords = it }
-                                                    .pointerInput(app?.key, multiSelectMode) {
-                                                        if (app == null) return@pointerInput
-                                                        awaitEachGesture {
-                                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                                            val downPos = down.position
-                                                            var moved = false
-                                                            var up = false
-                                                            val deadline = System.currentTimeMillis() + 400L
-                                                            while (System.currentTimeMillis() < deadline) {
-                                                                val rem = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                                                                val ev = withTimeoutOrNull(rem) { awaitPointerEvent() } ?: break
-                                                                val ch = ev.changes.firstOrNull { it.id == down.id }
-                                                                if (ch == null || !ch.pressed) { up = true; break }
-                                                                if ((ch.position - downPos).getDistance() > 24f) { moved = true; break }
+                                                    .endPageAppDrag(
+                                                        app = app,
+                                                        onTap = {
+                                                            app?.let {
+                                                                if (multiSelectMode) toggleSelect(it) else onLaunchApp(it)
                                                             }
-                                                            if (up && !moved) {
-                                                                if (multiSelectMode) toggleSelect(app) else onLaunchApp(app)
-                                                                return@awaitEachGesture
-                                                            }
-                                                            if (moved) return@awaitEachGesture
-                                                            val winPos = slotCoords?.localToWindow(downPos) ?: downPos
-                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            onStartRootDragFromEp(app, winPos)
-                                                            var lastPos = downPos
-                                                            var dist = 0f
-                                                            try {
-                                                                while (true) {
-                                                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                                                    val ch = ev.changes.firstOrNull { it.id == down.id }
-                                                                    if (ch == null || !ch.pressed) break
-                                                                    val delta = ch.position - lastPos
-                                                                    lastPos = ch.position
-                                                                    ch.consume()
-                                                                    dist += delta.getDistance()
-                                                                    onUpdateRootDragFromEp(delta)
-                                                                }
-                                                            } finally {
-                                                                onEndRootDragFromEp(dist > 16f)
-                                                            }
-                                                        }
-                                                    },
+                                                        },
+                                                        onStart = startDrag,
+                                                        onMove = onUpdateRootDragFromEp,
+                                                        onEnd = onEndRootDragFromEp
+                                                    ),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (app != null) {
@@ -333,54 +311,21 @@ fun EndPageEP(
                                     ) {
                                         val app3 = catApps.getOrNull(2)
                                         val isSelected3 = app3 != null && app3.key in selectedKeys
-                                        val haptic3 = LocalHapticFeedback.current
-                                        var slot3Coords by remember(app3?.key) { mutableStateOf<LayoutCoordinates?>(null) }
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .fillMaxSize()
-                                                .onGloballyPositioned { slot3Coords = it }
-                                                .pointerInput(app3?.key, multiSelectMode) {
-                                                    if (app3 == null) return@pointerInput
-                                                    awaitEachGesture {
-                                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                                        val downPos = down.position
-                                                        var moved = false
-                                                        var up = false
-                                                        val deadline = System.currentTimeMillis() + 400L
-                                                        while (System.currentTimeMillis() < deadline) {
-                                                            val rem = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                                                            val ev = withTimeoutOrNull(rem) { awaitPointerEvent() } ?: break
-                                                            val ch = ev.changes.firstOrNull { it.id == down.id }
-                                                            if (ch == null || !ch.pressed) { up = true; break }
-                                                            if ((ch.position - downPos).getDistance() > 24f) { moved = true; break }
+                                                .endPageAppDrag(
+                                                    app = app3,
+                                                    onTap = {
+                                                        app3?.let {
+                                                            if (multiSelectMode) toggleSelect(it) else onLaunchApp(it)
                                                         }
-                                                        if (up && !moved) {
-                                                            if (multiSelectMode) toggleSelect(app3) else onLaunchApp(app3)
-                                                            return@awaitEachGesture
-                                                        }
-                                                        if (moved) return@awaitEachGesture
-                                                        val winPos = slot3Coords?.localToWindow(downPos) ?: downPos
-                                                        haptic3.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        onStartRootDragFromEp(app3, winPos)
-                                                        var lastPos = downPos
-                                                        var dist = 0f
-                                                        try {
-                                                            while (true) {
-                                                                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                                                val ch = ev.changes.firstOrNull { it.id == down.id }
-                                                                if (ch == null || !ch.pressed) break
-                                                                val delta = ch.position - lastPos
-                                                                lastPos = ch.position
-                                                                ch.consume()
-                                                                dist += delta.getDistance()
-                                                                onUpdateRootDragFromEp(delta)
-                                                            }
-                                                        } finally {
-                                                            onEndRootDragFromEp(dist > 16f)
-                                                        }
-                                                    }
-                                                },
+                                                    },
+                                                    onStart = startDrag,
+                                                    onMove = onUpdateRootDragFromEp,
+                                                    onEnd = onEndRootDragFromEp
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             if (app3 != null) {
@@ -487,8 +432,9 @@ fun EndPageEP(
                         Box(contentAlignment = Alignment.TopEnd) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.combinedClickable(
-                                    onClick = {
+                                modifier = Modifier.endPageAppDrag(
+                                    app = app,
+                                    onTap = {
                                         if (multiSelectMode) {
                                             toggleSelect(app)
                                         } else {
@@ -496,7 +442,10 @@ fun EndPageEP(
                                             onLaunchApp(app)
                                         }
                                     },
-                                    onLongClick = {
+                                    onStart = startDrag,
+                                    onMove = onUpdateRootDragFromEp,
+                                    onEnd = onEndRootDragFromEp,
+                                    onHoldWithoutMove = {
                                         expandedCategory = null
                                         onDragAppToHome(app)
                                     }
@@ -571,6 +520,70 @@ fun EndPageEP(
             }
         }
     }
+}
+
+@Composable
+private fun Modifier.endPageAppDrag(
+    app: AppInfo?,
+    onTap: () -> Unit,
+    onStart: (AppInfo, Offset) -> Unit,
+    onMove: (Offset) -> Unit,
+    onEnd: (Boolean?) -> Unit,
+    onHoldWithoutMove: (() -> Unit)? = null
+): Modifier {
+    if (app == null) return this
+
+    val haptic = LocalHapticFeedback.current
+    var coordinates by remember(app.key) { mutableStateOf<LayoutCoordinates?>(null) }
+    val appState by rememberUpdatedState(app)
+    val start by rememberUpdatedState(onStart)
+    val move by rememberUpdatedState(onMove)
+    val end by rememberUpdatedState(onEnd)
+    val holdWithoutMove by rememberUpdatedState(onHoldWithoutMove)
+
+    return onGloballyPositioned { coordinates = it }
+        .pointerInput(app.key) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                val startPosition = coordinates?.takeIf { it.isAttached }?.localToWindow(held.position)
+                    ?: return@awaitEachGesture
+                if (!startPosition.x.isFinite() || !startPosition.y.isFinite()) return@awaitEachGesture
+
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                start(appState, startPosition)
+                var furthestDistance = 0f
+                var released = false
+                try {
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                            .firstOrNull { it.id == down.id } ?: break
+                        val position = coordinates?.takeIf { it.isAttached }?.localToWindow(change.position)
+                        if (position != null && position.x.isFinite() && position.y.isFinite()) {
+                            // The source tile moves with the pager. Report the actual finger position.
+                            move(position)
+                            furthestDistance = maxOf(furthestDistance, (position - startPosition).getDistance())
+                        }
+                        val cancelled = change.isConsumed
+                        change.consume()
+                        if (!change.pressed) {
+                            released = !cancelled
+                            break
+                        }
+                    }
+                } finally {
+                    val dragged = furthestDistance > viewConfiguration.touchSlop
+                    val placeAfterHold = holdWithoutMove
+                    if (released && !dragged && placeAfterHold != null) {
+                        end(null)
+                        placeAfterHold()
+                    } else {
+                        end(if (released) dragged else null)
+                    }
+                }
+            }
+        }
+        .clickable(onClick = onTap)
 }
 
 @Composable
