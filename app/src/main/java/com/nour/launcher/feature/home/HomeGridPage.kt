@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -133,7 +134,7 @@ fun HomeGridPage(
             val maxWidgetHeight = maximumHomeWidgetHeight(LocalConfiguration.current.screenHeightDp)
             val shelfHeight = widgets.maxOf { it.heightDp.coerceIn(72, maxWidgetHeight) }
             LazyRow(
-                modifier = Modifier.fillMaxWidth().height(shelfHeight.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = shelfHeight.dp, max = maxWidgetHeight.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(widgets, key = { it.id }) { widget ->
