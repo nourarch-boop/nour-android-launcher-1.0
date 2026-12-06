@@ -258,6 +258,11 @@ class LauncherActivity : ComponentActivity() {
                 seedColorArgb = settings.seedColorArgb,
                 darkMode = settings.darkMode
             ) {
+                val photo = com.nour.launcher.feature.settings.wallpaperImage(settings)
+                androidx.compose.foundation.layout.Box {
+                if (!showSettings && !showPermissionsWizard && photo != null) {
+                    com.nour.launcher.feature.settings.WallpaperPhoto(photo, settings)
+                }
                 when {
                     showPermissionsWizard -> {
                         PermissionsWizardScreen(
@@ -276,6 +281,11 @@ class LauncherActivity : ComponentActivity() {
                             settings = settings,
                             soundBarsAllowed = soundBarsAllowed,
                             onRequestSoundBars = ::requestSoundBarsAccess,
+                            wallpaperPreview = {
+                                com.nour.launcher.feature.settings.WallpaperPreview(photo, settings) { x,y ->
+                                    lifecycleScope.launch { app.preferences.updateSettings { it.copy(wallpaperX=x, wallpaperY=y) } }
+                                }
+                            },
                             volumePreview = {
                                 com.nour.launcher.feature.home.HomeVolumeControl(
                                     settings.volumeControl, hwState, soundBarsAllowed, launcherResumed,
@@ -507,6 +517,7 @@ class LauncherActivity : ComponentActivity() {
                             onCleanRam = { cleanRamNow() },
                             ramRefreshTick = ramRefreshTick
                         )
+                    }
                     }
                 }
             }

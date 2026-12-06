@@ -28,6 +28,12 @@ class LauncherPreferencesRepository(private val context: Context) {
 
     private object Keys {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val wpUri = stringPreferencesKey("wallpaper_uri")
+        val wpBlur = floatPreferencesKey("wallpaper_blur")
+        val wpZoom = floatPreferencesKey("wallpaper_zoom")
+        val wpX = floatPreferencesKey("wallpaper_x")
+        val wpY = floatPreferencesKey("wallpaper_y")
+        val wpStretch = booleanPreferencesKey("wallpaper_stretch")
         val HOME_STYLE = stringPreferencesKey("home_style")
         val ICON_SHAPE = stringPreferencesKey("icon_shape")
         val SEED_COLOR = longPreferencesKey("seed_color_argb")
@@ -97,7 +103,13 @@ class LauncherPreferencesRepository(private val context: Context) {
             speedOverlayYdp = (p[Keys.SPEED_Y_DP] ?: 6).coerceIn(0, 140),
             speedOverlayDraggable = p[Keys.SPEED_DRAGGABLE] ?: false,
             gestureBindings = bindings,
-            volumeControl = readVolumeControl(p)
+            wallpaperUri = p[Keys.wpUri] ?: "",
+                wallpaperBlur = p[Keys.wpBlur] ?: 0f,
+                wallpaperZoom = p[Keys.wpZoom] ?: 0f,
+                wallpaperX = p[Keys.wpX] ?: .5f,
+                wallpaperY = p[Keys.wpY] ?: .5f,
+                wallpaperStretch = p[Keys.wpStretch] ?: false,
+                volumeControl = readVolumeControl(p)
         )
     }
 
@@ -131,6 +143,12 @@ class LauncherPreferencesRepository(private val context: Context) {
                 speedOverlayXdp = (p[Keys.SPEED_X_DP] ?: 10).coerceIn(0, 320),
                 speedOverlayYdp = (p[Keys.SPEED_Y_DP] ?: 6).coerceIn(0, 140),
                 speedOverlayDraggable = p[Keys.SPEED_DRAGGABLE] ?: false,
+                wallpaperUri = p[Keys.wpUri] ?: "",
+                wallpaperBlur = p[Keys.wpBlur] ?: 0f,
+                wallpaperZoom = p[Keys.wpZoom] ?: 0f,
+                wallpaperX = p[Keys.wpX] ?: .5f,
+                wallpaperY = p[Keys.wpY] ?: .5f,
+                wallpaperStretch = p[Keys.wpStretch] ?: false,
                 volumeControl = readVolumeControl(p)
             )
             val next = transform(current)
@@ -157,6 +175,12 @@ class LauncherPreferencesRepository(private val context: Context) {
             p[Keys.SPEED_X_DP] = next.speedOverlayXdp.coerceIn(0, 320)
             p[Keys.SPEED_Y_DP] = next.speedOverlayYdp.coerceIn(0, 140)
             p[Keys.SPEED_DRAGGABLE] = next.speedOverlayDraggable
+            if (next.wallpaperUri != current.wallpaperUri) p[Keys.wpUri] = next.wallpaperUri
+            if (next.wallpaperBlur != current.wallpaperBlur) p[Keys.wpBlur] = next.wallpaperBlur
+            if (next.wallpaperZoom != current.wallpaperZoom) p[Keys.wpZoom] = next.wallpaperZoom
+            if (next.wallpaperX != current.wallpaperX) p[Keys.wpX] = next.wallpaperX
+            if (next.wallpaperY != current.wallpaperY) p[Keys.wpY] = next.wallpaperY
+            if (next.wallpaperStretch != current.wallpaperStretch) p[Keys.wpStretch] = next.wallpaperStretch
             if (next.volumeControl != current.volumeControl) {
                 VolumeControlOption.entries.forEach { option ->
                     val value = next.volumeControl[option]

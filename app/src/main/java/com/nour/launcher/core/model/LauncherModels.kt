@@ -103,6 +103,12 @@ data class LauncherSettingsState(
     val speedOverlayDraggable: Boolean = false,
     // Fully customizable gesture bindings
     val gestureBindings: Map<GestureTrigger, GestureAction> = defaultGestureBindings(),
+    val wallpaperUri: String = "",
+    val wallpaperBlur: Float = 0f,
+    val wallpaperZoom: Float = 0f,
+    val wallpaperX: Float = .5f,
+    val wallpaperY: Float = .5f,
+    val wallpaperStretch: Boolean = false,
     val volumeControl: VolumeControlSettings = VolumeControlSettings()
 )
 
