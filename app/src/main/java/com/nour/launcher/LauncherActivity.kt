@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
+import com.nour.launcher.core.data.DOCK_GROUP_ITEM
 import com.nour.launcher.core.data.WorkspaceContainer
 import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.AppInfo
@@ -356,6 +357,9 @@ class LauncherActivity : ComponentActivity() {
                                 }
                             },
                             onMoveItemToDock = ::placeInDock,
+                            onReorderDock = ::reorderDock,
+                            onGroupDockApps = ::groupDockApps,
+                            onUngroupDockApp = ::ungroupDockApp,
                             onRemoveHomeItem = { item ->
                                 lifecycleScope.launch {
                                     app.database.workspaceDao().deleteById(item.id)
@@ -613,6 +617,69 @@ class LauncherActivity : ComponentActivity() {
                 }
             }
             if (!saved) Toast.makeText(this@LauncherActivity, "Already in Dock", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun reorderDock(sourceId: Long, targetId: Long) {
+        lifecycleScope.launch {
+            app.database.withTransaction {
+                val dao = app.database.workspaceDao()
+                val entries = dao.listByContainer(WorkspaceContainer.DOCK)
+                    .filter { it.dockGroupId == null }.toMutableList()
+                val fromIndex = entries.indexOfFirst { it.id == sourceId }
+                val toIndex = entries.indexOfFirst { it.id == targetId }
+                if (fromIndex == -1 || toIndex == -1 || fromIndex == toIndex) return@withTransaction
+                entries.add(toIndex, entries.removeAt(fromIndex))
+                entries.forEachIndexed { index, item ->
+                    dao.moveItem(item.id, index, index, 0)
+                }
+            }
+        }
+    }
+
+    private fun groupDockApps(sourceId: Long, targetId: Long) {
+        lifecycleScope.launch {
+            app.database.withTransaction {
+                val dao = app.database.workspaceDao()
+                val entries = dao.listByContainer(WorkspaceContainer.DOCK)
+                val source = entries.firstOrNull { it.id == sourceId && it.dockGroupId == null && it.type == "APP" }
+                    ?: return@withTransaction
+                val target = entries.firstOrNull { it.id == targetId && it.dockGroupId == null && it.id != sourceId }
+                    ?: return@withTransaction
+                val groupId = when (target.type) {
+                    DOCK_GROUP_ITEM -> target.id
+                    "APP" -> {
+                        val newGroup = dao.upsert(target.copy(id = 0, type = DOCK_GROUP_ITEM, componentKey = null))
+                        dao.upsert(target.copy(dockGroupId = newGroup, pageIndex = 0, cellX = 0))
+                        newGroup
+                    }
+                    else -> return@withTransaction
+                }
+                val position = if (target.type == "APP") 1 else
+                    (entries.filter { it.dockGroupId == groupId }.maxOfOrNull { it.pageIndex } ?: -1) + 1
+                dao.upsert(source.copy(dockGroupId = groupId, pageIndex = position, cellX = position))
+            }
+        }
+    }
+
+    private fun ungroupDockApp(item: WorkspaceItemEntity) {
+        lifecycleScope.launch {
+            app.database.withTransaction {
+                val dao = app.database.workspaceDao()
+                val entries = dao.listByContainer(WorkspaceContainer.DOCK)
+                val member = entries.firstOrNull { it.id == item.id } ?: return@withTransaction
+                val groupId = member.dockGroupId ?: return@withTransaction
+                val remaining = entries.filter { it.dockGroupId == groupId && it.id != item.id }
+                val group = entries.firstOrNull { it.id == groupId } ?: return@withTransaction
+                val position = (entries.filter { it.dockGroupId == null }.maxOfOrNull { it.pageIndex } ?: -1) + 1
+                dao.upsert(member.copy(dockGroupId = null, pageIndex = position, cellX = position))
+                if (remaining.size <= 1) {
+                    remaining.firstOrNull()?.let {
+                        dao.upsert(it.copy(dockGroupId = null, pageIndex = group.pageIndex, cellX = group.cellX))
+                    }
+                    dao.deleteById(groupId)
+                }
+            }
         }
     }
 

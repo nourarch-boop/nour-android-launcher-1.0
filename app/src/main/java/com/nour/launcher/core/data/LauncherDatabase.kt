@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 object WorkspaceContainer {
@@ -32,8 +34,11 @@ data class WorkspaceItemEntity(
     val spanY: Int = 1,
     val componentKey: String? = null,
     val appWidgetId: Int? = null,
-    val heightDp: Int = 180
+    val heightDp: Int = 180,
+    val dockGroupId: Long? = null
 )
+
+const val DOCK_GROUP_ITEM = "DOCK_GROUP"
 
 @Entity(tableName = "app_category_overrides")
 data class AppCategoryOverrideEntity(
@@ -93,7 +98,7 @@ interface AppCategoryDao {
 
 @Database(
     entities = [WorkspaceItemEntity::class, AppCategoryOverrideEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class LauncherDatabase : RoomDatabase() {
@@ -102,6 +107,11 @@ abstract class LauncherDatabase : RoomDatabase() {
 
     companion object {
         @Volatile private var INSTANCE: LauncherDatabase? = null
+        private val dockGroupMigration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE workspace_items ADD COLUMN dockGroupId INTEGER DEFAULT NULL")
+            }
+        }
 
         fun getInstance(context: Context): LauncherDatabase =
             INSTANCE ?: synchronized(this) {
@@ -109,7 +119,7 @@ abstract class LauncherDatabase : RoomDatabase() {
                     context.applicationContext,
                     LauncherDatabase::class.java,
                     "nour_launcher.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(dockGroupMigration).build().also { INSTANCE = it }
             }
     }
 }

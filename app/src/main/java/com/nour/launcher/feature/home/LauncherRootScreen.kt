@@ -4,6 +4,7 @@ import android.widget.Toast
 
 import android.app.ActivityManager
 import android.appwidget.AppWidgetProviderInfo
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -156,6 +157,9 @@ internal fun LauncherRootScreen(
     onPlaceAppInDock: (app: AppInfo) -> Unit,
     onMoveHomeItem: (item: WorkspaceItemEntity, homePageIndex: Int, cellX: Int, cellY: Int) -> Unit,
     onMoveItemToDock: (item: WorkspaceItemEntity) -> Unit,
+    onReorderDock: (source: Long, target: Long) -> Unit,
+    onGroupDockApps: (source: Long, target: Long) -> Unit,
+    onUngroupDockApp: (WorkspaceItemEntity) -> Unit,
     onRemoveHomeItem: (WorkspaceItemEntity) -> Unit,
     onAddHomePage: () -> Unit,
     onRemoveLastHomePage: () -> Unit,
@@ -199,6 +203,8 @@ internal fun LauncherRootScreen(
     val favoritesFolder = favoriteItems.firstOrNull { it.type == "FOLDER" }
     val positionedFavorites by rememberUpdatedState(favoritesFolder?.takeIf { it.pageIndex in 0 until homePageCount })
     var favoritesAnchor by remember { mutableStateOf<Offset?>(null) }
+    var dockGroup by remember { mutableStateOf<Pair<Long, Offset>?>(null) }
+    var dockGroupVisible by remember { mutableStateOf(false) }
     val favoritesOpen = favoritesAnchor != null
     val workspaceAlpha by animateFloatAsState(
         targetValue = if (favoritesOpen) .3f else 1f,
@@ -494,6 +500,7 @@ internal fun LauncherRootScreen(
             activeDragEntity = null
             searchDragActive = false
             favoritesAnchor = null
+            dockGroupVisible = false
             widgetPickerPage = null
             activeWorkspaceDrag = null
             pagerState.animateScrollToPage(1, animationSpec = pageScrollSpec)
@@ -501,8 +508,9 @@ internal fun LauncherRootScreen(
     }
 
     val topPullBoundary = WindowInsets.statusBars.getTop(density) + with(density) { 48.dp.toPx() }
-    val launcherGesturesBlocked = favoritesOpen || resizingWidget || controlCenterVisible || searchVisible || drawerVisible ||
+    val launcherGesturesBlocked = dockGroupVisible || favoritesOpen || resizingWidget || controlCenterVisible || searchVisible || drawerVisible ||
         isDraggingWorkspaceItem || movingHomeItem != null || pendingDropApp != null || popupApp != null
+    BackHandler(dockGroupVisible) { dockGroupVisible = false }
 
     Box(
         modifier = Modifier
@@ -610,7 +618,7 @@ internal fun LauncherRootScreen(
             // 3-Zone HorizontalPager with 2x faster 90 FPS GPU-accelerated transitions
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !isDraggingWorkspaceItem && !favoritesOpen,
+                userScrollEnabled = !isDraggingWorkspaceItem && !favoritesOpen && !dockGroupVisible,
                 // Keep the icon that owns the pointer gesture composed across page turns.
                 beyondViewportPageCount = if (isDraggingWorkspaceItem) totalPages - 1 else 1,
                 flingBehavior = fastFlingBehavior,
@@ -763,7 +771,13 @@ internal fun LauncherRootScreen(
                     popupEntity = item
                     popupApp = app
                     popupPos = position
-                }
+                },
+                onOpenGroup = { id, position ->
+                    dockGroup = id to (position - rootOrigin)
+                    dockGroupVisible = true
+                },
+                onGroup = onGroupDockApps,
+                onReorder = onReorderDock
             )
 
             // Workspace page indicator and multitasking handle.
@@ -910,6 +924,30 @@ internal fun LauncherRootScreen(
                 onLaunch = onLaunchApp,
                 onClose = { favoritesAnchor = null },
                 modifier = Modifier.zIndex(101f)
+            )
+        }
+
+        dockGroup?.let { (id, anchor) ->
+            val entries = remember(id, dockItems, appsByKey) {
+                dockItems.filter { it.dockGroupId == id }.mapNotNull { item ->
+                    appsByKey[item.componentKey]?.let { item to it }
+                }
+            }
+            LaunchedEffect(id, dockItems) {
+                if (dockItems.none { it.id == id }) dockGroupVisible = false
+            }
+            DockGroupOverlay(
+                visible = dockGroupVisible,
+                anchor = anchor,
+                entries = entries,
+                settings = settings,
+                onDismiss = { dockGroupVisible = false },
+                onLaunch = {
+                    dockGroupVisible = false
+                    onLaunchApp(it)
+                },
+                onUngroup = onUngroupDockApp,
+                modifier = Modifier.zIndex(100f)
             )
         }
 

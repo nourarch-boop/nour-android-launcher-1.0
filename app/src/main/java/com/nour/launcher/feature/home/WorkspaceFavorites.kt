@@ -235,6 +235,7 @@ internal fun FavoritesOverlay(
     val onClosed by rememberUpdatedState(onClose)
     var orbitCenter by remember { mutableStateOf<Offset?>(null) }
     var closing by remember { mutableStateOf(false) }
+    var touchingOverlay by remember { mutableStateOf(false) }
     val controlsEnabled by remember { derivedStateOf { progress >= 1f && !closing } }
     val revealStarted by remember { derivedStateOf { progress > travelShare } }
     val favoriteApps = remember(entries) { entries.map { it.second } }
@@ -268,11 +269,32 @@ internal fun FavoritesOverlay(
         }
     }
 
+    LaunchedEffect(controlsEnabled, touchingOverlay, showingPicker, selectedId) {
+        if (controlsEnabled && !touchingOverlay && !showingPicker) {
+            delay(4_000)
+            collapse()
+        }
+    }
+
     fun revealProgress() = ((progress - travelShare) / (1f - travelShare)).coerceIn(0f, 1f)
 
     BackHandler(enabled = !showingPicker, onBack = ::collapse)
 
-    Box(Modifier.fillMaxSize().then(modifier)) {
+    Box(
+        Modifier.fillMaxSize().then(modifier).pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touchingOverlay = true
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    touchingOverlay = false
+                }
+            }
+        }
+    ) {
         Box(
             Modifier.matchParentSize().clickable(
                 interactionSource = remember { MutableInteractionSource() },
