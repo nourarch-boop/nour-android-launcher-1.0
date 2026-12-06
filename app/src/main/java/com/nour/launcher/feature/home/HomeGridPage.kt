@@ -169,7 +169,7 @@ fun HomeGridPage(
                 )
             }
 
-            // Faint Visual Reference Grid ONLY while dragging or placing (never locks/snaps icons!)
+            // Show the faint grid while dragging or placing.
             if (isPlacing || isRootDragging) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cols = settings.gridColumns.coerceAtLeast(2)

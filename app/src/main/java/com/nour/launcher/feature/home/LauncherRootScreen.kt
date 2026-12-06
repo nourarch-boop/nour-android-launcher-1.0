@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -224,6 +225,8 @@ fun LauncherRootScreen(
         }
     }
 
+    val alignmentDistance = with(density) { 10.dp.roundToPx() }
+
     fun placementFor(bounds: Rect) = HomeIconPlacement(
         bounds.width.roundToInt(), bounds.height.roundToInt(),
         settings.iconWidthPx, settings.iconHeightPx, settings.gridColumns, settings.gridRows
@@ -235,12 +238,12 @@ fun LauncherRootScreen(
         val bounds = homeCanvasBounds[page] ?: return false
         val placement = placementFor(bounds)
         val occupied = placement.resolve(pageItems(page)).filterKeys { it != item?.id }
-        val position = placement.fromCenter(point.x, point.y)
-        if (!placement.isFree(position, occupied.values)) {
+        val target = placement.dropTarget(point.x, point.y, occupied.values, alignmentDistance)
+        if (!target.isFree) {
             Toast.makeText(rootContext, "That spot is occupied", Toast.LENGTH_SHORT).show()
             return false
         }
-        val stored = placement.encode(position)
+        val stored = placement.encode(target.position)
         if (item != null) onMoveHomeItem(item, page, stored.x, stored.y)
         else if (app != null) onPlaceAppOnHome(app, page, stored.x, stored.y)
         return true
@@ -727,12 +730,35 @@ fun LauncherRootScreen(
             if (currentBounds != null && dragPlacement != null &&
                 currentBounds.contains(dragScreenPos) && !pagerState.isScrollInProgress
             ) {
-                val position = dragPlacement.fromCenter(
-                    dragScreenPos.x - currentBounds.left, dragScreenPos.y - currentBounds.top
+                val target = dragPlacement.dropTarget(
+                    dragScreenPos.x - currentBounds.left, dragScreenPos.y - currentBounds.top,
+                    dragOccupied, alignmentDistance
                 )
-                val canDrop = dragPlacement.isFree(position, dragOccupied)
-                val outline = if (canDrop) Color(0xFF69E6A4) else Color(0xFFFB7185)
+                val position = target.position
+                val outline = if (target.isFree) Color(0xFF69E6A4) else Color(0xFFFB7185)
                 val origin = currentBounds.topLeft - rootOrigin
+                if (target.alignsColumn || target.alignsRow) {
+                    Canvas(
+                        Modifier
+                            .zIndex(98f)
+                            .offset { IntOffset(origin.x.roundToInt(), origin.y.roundToInt()) }
+                            .size(
+                                with(density) { currentBounds.width.toDp() },
+                                with(density) { currentBounds.height.toDp() }
+                            )
+                    ) {
+                        val guide = outline.copy(alpha = 0.65f)
+                        val stroke = 1.dp.toPx()
+                        if (target.alignsColumn) {
+                            val x = position.x + dragPlacement.slotWidth / 2f
+                            drawLine(guide, Offset(x, 0f), Offset(x, size.height), stroke)
+                        }
+                        if (target.alignsRow) {
+                            val y = position.y + dragPlacement.slotHeight / 2f
+                            drawLine(guide, Offset(0f, y), Offset(size.width, y), stroke)
+                        }
+                    }
+                }
                 Box(
                     Modifier
                         .zIndex(99f)

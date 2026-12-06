@@ -2,6 +2,7 @@ package com.nour.launcher.feature.home
 
 import androidx.compose.ui.unit.IntOffset
 import com.nour.launcher.core.data.WorkspaceItemEntity
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val FREE_COORD_OFFSET = 1000
@@ -42,6 +43,54 @@ internal class HomeIconPlacement(
         (y - slotHeight / 2f).roundToInt().coerceIn(0, maxY)
     )
 
+    data class DropTarget(
+        val position: IntOffset,
+        val isFree: Boolean,
+        val alignsColumn: Boolean = false,
+        val alignsRow: Boolean = false
+    )
+
+    fun dropTarget(x: Float, y: Float, occupied: Collection<IntOffset>, snapDistance: Int): DropTarget {
+        val original = fromCenter(x, y)
+        if (!isFree(original, occupied)) return DropTarget(original, isFree = false)
+
+        val column = alignmentFor(original.x, occupied.map { it.x }, columns, maxX, slotWidth, snapDistance)
+        val row = alignmentFor(original.y, occupied.map { it.y }, rows, maxY, slotHeight, snapDistance)
+        if (column != null && row != null) {
+            val aligned = IntOffset(column, row)
+            if (isFree(aligned, occupied)) return DropTarget(aligned, true, alignsColumn = true, alignsRow = true)
+        }
+
+        val columnOnly = column?.let { IntOffset(it, original.y) }?.takeIf { isFree(it, occupied) }
+        val rowOnly = row?.let { IntOffset(original.x, it) }?.takeIf { isFree(it, occupied) }
+        return when {
+            columnOnly != null && (rowOnly == null || abs(columnOnly.x - original.x) <= abs(rowOnly.y - original.y)) ->
+                DropTarget(columnOnly, true, alignsColumn = true)
+            rowOnly != null -> DropTarget(rowOnly, true, alignsRow = true)
+            else -> DropTarget(original, true)
+        }
+    }
+
+    private fun alignmentFor(
+        requested: Int,
+        existing: List<Int>,
+        gridSize: Int,
+        limit: Int,
+        slotSize: Int,
+        snapDistance: Int
+    ): Int? {
+        val neighbor = existing.minByOrNull { abs(it - requested) }
+        if (neighbor != null && abs(neighbor - requested) <= snapDistance) return neighbor
+
+        return (0 until gridSize.coerceAtLeast(1)).asSequence()
+            .map { cell ->
+                decodeFreeCoord(cell, gridSize, (limit + slotSize).toFloat(), slotSize.toFloat())
+                    .roundToInt().coerceIn(0, limit)
+            }
+            .minByOrNull { abs(it - requested) }
+            ?.takeIf { abs(it - requested) <= snapDistance }
+    }
+
     fun encode(position: IntOffset) = IntOffset(
         encodeFreeCoord(position.x.toFloat(), maxX.toFloat()),
         encodeFreeCoord(position.y.toFloat(), maxY.toFloat())
@@ -49,8 +98,8 @@ internal class HomeIconPlacement(
 
     fun isFree(position: IntOffset, occupied: Collection<IntOffset>): Boolean =
         occupied.none {
-            kotlin.math.abs(it.x - position.x) < slotWidth &&
-                kotlin.math.abs(it.y - position.y) < slotHeight
+            abs(it.x - position.x) < slotWidth &&
+                abs(it.y - position.y) < slotHeight
         }
 
     fun resolve(items: List<WorkspaceItemEntity>): Map<Long, IntOffset> = buildMap {
