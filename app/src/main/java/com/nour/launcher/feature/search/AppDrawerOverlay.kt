@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,12 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +68,7 @@ import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.RecentAppCard
 import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.core.ui.LocalNourColorPlate
+import kotlin.math.abs
 
 /**
  * Full App Drawer launched from the center Dock Drawer Icon:
@@ -94,18 +94,6 @@ internal fun AppDrawerOverlay(
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    var searchFocused by remember { mutableStateOf(false) }
-    val dismissKeyboardOnScroll = remember(keyboard, focusManager) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y < 0f && searchFocused) {
-                    focusManager.clearFocus()
-                    keyboard?.hide()
-                }
-                return Offset.Zero
-            }
-        }
-    }
 
     BackHandler(enabled = visible) {
         keyboard?.hide()
@@ -190,7 +178,6 @@ internal fun AppDrawerOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester)
-                        .onFocusChanged { searchFocused = it.isFocused }
                 )
                 IconButton(
                     onClick = {
@@ -212,7 +199,23 @@ internal fun AppDrawerOverlay(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(dismissKeyboardOnScroll)
+                    .pointerInput(keyboard, focusManager) {
+                        val swipeThreshold = minOf(viewConfiguration.touchSlop, 8.dp.toPx())
+                        // Observe the swipe even when the filtered grid has nothing to scroll.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial)
+                                    .changes.firstOrNull { it.id == down.id && it.pressed } ?: break
+                                val delta = change.position - down.position
+                                if (-delta.y >= swipeThreshold && -delta.y > abs(delta.x)) {
+                                    focusManager.clearFocus(force = true)
+                                    keyboard?.hide()
+                                    break
+                                }
+                            }
+                        }
+                    }
             ) {
                 // Section 1: Most Recently Used (shown when not typing a search query)
                 if (query.isBlank() && mostRecent.isNotEmpty()) {
