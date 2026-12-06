@@ -274,6 +274,12 @@ class LauncherActivity : ComponentActivity() {
                             settings = settings,
                             soundBarsAllowed = soundBarsAllowed,
                             onRequestSoundBars = ::requestSoundBarsAccess,
+                            volumePreview = {
+                                com.nour.launcher.feature.home.HomeVolumeControl(
+                                    settings.volumeControl, hwState, soundBarsAllowed, launcherResumed,
+                                    ::requestSoundBarsAccess, ::changeMediaVolume, ::toggleMediaMute, {}
+                                )
+                            },
                             previewApp = apps.firstOrNull { it.packageName == "com.android.settings" } ?: apps.firstOrNull(),
                             onUpdateSettings = { transform ->
                                 lifecycleScope.launch { app.preferences.updateSettings(transform) }

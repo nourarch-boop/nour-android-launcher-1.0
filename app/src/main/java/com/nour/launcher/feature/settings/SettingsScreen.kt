@@ -89,6 +89,7 @@ fun SettingsScreen(
     onOpenPermissionsWizard: () -> Unit,
     soundBarsAllowed: Boolean,
     onRequestSoundBars: () -> Unit,
+    volumePreview: @Composable () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -177,6 +178,12 @@ fun SettingsScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+
+        if (activeTab == SettingsTab.VOLUME_CONTROL) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                volumePreview()
+            }
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
