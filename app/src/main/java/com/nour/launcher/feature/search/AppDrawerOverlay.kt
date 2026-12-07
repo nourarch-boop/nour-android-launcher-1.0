@@ -79,6 +79,7 @@ import kotlin.math.abs
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AppDrawerOverlay(
+    wallpaperContent: (@Composable () -> Unit)? = null,
     visible: Boolean,
     dockPicker: Boolean,
     searchIndex: LauncherAppSearchIndex,
@@ -123,10 +124,11 @@ internal fun AppDrawerOverlay(
             gridState.scrollToItem(0)
         }
 
+        wallpaperContent?.invoke()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xEE090E12))
+                .background(if (wallpaperContent == null) Color(0xEE090E12) else Color.Black.copy(alpha = 0.42f))
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()

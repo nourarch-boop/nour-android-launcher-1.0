@@ -67,6 +67,7 @@ import kotlin.math.absoluteValue
  */
 @Composable
 fun MultiCenterOverlay(
+    wallpaperContent: (@Composable () -> Unit)? = null,
     visible: Boolean,
     recentApps: List<RecentAppCard>,
     tiltDeg: Float,
@@ -89,10 +90,11 @@ fun MultiCenterOverlay(
         val context = LocalContext.current
         var overlayPullDownY by remember { mutableFloatStateOf(0f) }
 
+        wallpaperContent?.invoke()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xE8060B0F))
+                .background(if (wallpaperContent == null) Color(0xE8060B0F) else Color.Black.copy(alpha = 0.42f))
                 .graphicsLayer {
                     translationY = overlayPullDownY * 0.45f
                     alpha = (1f - (overlayPullDownY / 420f)).coerceIn(0.25f, 1f)

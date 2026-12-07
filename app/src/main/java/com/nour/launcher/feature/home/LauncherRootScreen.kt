@@ -130,6 +130,7 @@ import kotlin.math.absoluteValue
  */
 @Composable
 internal fun LauncherRootScreen(
+    wallpaper: androidx.compose.ui.graphics.ImageBitmap?,
     settings: LauncherSettingsState,
     apps: List<AppInfo>,
     homeItems: List<WorkspaceItemEntity>,
@@ -912,6 +913,7 @@ internal fun LauncherRootScreen(
 
         // Center Dock App Drawer (Instant-Focus Search + Most Recent + All Apps)
         AppDrawerOverlay(
+            wallpaperContent = wallpaper?.let { photo -> { com.nour.launcher.feature.settings.WallpaperPhoto(photo, settings) } },
             visible = drawerVisible,
             dockPicker = dockPicker,
             searchIndex = searchIndex,
@@ -1031,6 +1033,7 @@ internal fun LauncherRootScreen(
 
         // Multi Center (-15° Standing Overlapping Cards)
         MultiCenterOverlay(
+            wallpaperContent = wallpaper?.let { photo -> { com.nour.launcher.feature.settings.WallpaperPhoto(photo, settings) } },
             visible = multiCenterVisible,
             recentApps = recentApps,
             tiltDeg = settings.multiCenterTiltDeg,

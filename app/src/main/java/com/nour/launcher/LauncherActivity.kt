@@ -310,6 +310,7 @@ class LauncherActivity : ComponentActivity() {
 
                     else -> {
                         LauncherRootScreen(
+                            wallpaper = photo,
                             settings = settings,
                             apps = apps,
                             homeItems = homeItems,
