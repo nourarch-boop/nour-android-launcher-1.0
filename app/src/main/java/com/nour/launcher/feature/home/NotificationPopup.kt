@@ -1,5 +1,7 @@
 package com.nour.launcher.feature.home
 
+import android.app.ActivityOptions
+import android.os.Build
 import android.app.Notification
 import android.content.Intent
 import android.provider.Settings
@@ -71,8 +73,16 @@ internal fun NotificationPopupButton(accent: Color) {
                     Row(Modifier.fillMaxWidth().clickable {
                         val launched = runCatching {
                             val target = n.contentIntent
-                            if (target != null) target.send()
-                            else context.startActivity(pm.getLaunchIntentForPackage(entry.packageName) ?: return@runCatching false)
+                            if (target != null) {
+                                val options = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic().apply {
+                                    setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                                }.toBundle() else null
+                                target.send(context, 0, null, null, null, null, options)
+                            } else {
+                                val appIntent = pm.getLaunchIntentForPackage(entry.packageName) ?: return@runCatching false
+                                context.startActivity(appIntent)
+                                Toast.makeText(context, "Opened app. This notification has no direct link.", Toast.LENGTH_SHORT).show()
+                            }
                             true
                         }.getOrDefault(false)
                         if (launched) {
