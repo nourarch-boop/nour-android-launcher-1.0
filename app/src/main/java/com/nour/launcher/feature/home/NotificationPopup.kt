@@ -42,9 +42,9 @@ internal fun NotificationPopupButton(accent: Color) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Notifications", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = { LauncherNotificationListener.clearNotifications() },
-                    enabled = entries.orEmpty().any { it.isClearable }) {
-                    Text("Clear all", color = if (entries.orEmpty().any { it.isClearable }) accent else Color.LightGray)
+                TextButton(onClick = { LauncherNotificationListener.clearNotifications(entries.orEmpty()) },
+                    enabled = !entries.isNullOrEmpty()) {
+                    Text("Clear all", color = if (!entries.isNullOrEmpty()) accent else Color.LightGray)
                 }
             }
             if (entries == null) {

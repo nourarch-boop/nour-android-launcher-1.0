@@ -99,6 +99,24 @@ class LauncherAccessibilityService : AccessibilityService() {
  */
 class LauncherNotificationListener : NotificationListenerService() {
 
+    private val popupPreferences by lazy { getSharedPreferences("notification_popup", MODE_PRIVATE) }
+    private val hiddenKeys by lazy {
+        popupPreferences.getStringSet("hidden_keys", emptySet()).orEmpty().toMutableSet()
+    }
+
+    private fun saveHiddenKeys() {
+        popupPreferences.edit().putStringSet("hidden_keys", hiddenKeys.toSet()).apply()
+    }
+
+    private fun clearPopup(entries: List<StatusBarNotification>) {
+        val keys = entries.map { it.key }
+        // Keep ongoing services running, but remove their rows from this popup.
+        if (hiddenKeys.addAll(keys)) saveHiddenKeys()
+        _notifications.value = _notifications.value?.filterNot { it.key in hiddenKeys }
+        val dismissible = entries.filter { it.isClearable }.map { it.key }
+        if (dismissible.isNotEmpty()) cancelNotifications(dismissible.toTypedArray())
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
@@ -112,6 +130,7 @@ class LauncherNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn != null && hiddenKeys.remove(sbn.key)) saveHiddenKeys()
         refreshNotifications()
         refreshMediaSession()
     }
@@ -135,7 +154,8 @@ class LauncherNotificationListener : NotificationListenerService() {
     }
 
     private fun refreshNotifications() {
-        val list = runCatching { activeNotifications?.toList().orEmpty() }.getOrDefault(emptyList())
+        val list = runCatching { activeNotifications?.toList() }.getOrNull() ?: return
+        if (hiddenKeys.retainAll(list.map { it.key }.toSet())) saveHiddenKeys()
         val map = mutableMapOf<String, String>()
         for (n in list) {
             val text = n.notification.extras?.getCharSequence("android.text")?.toString()
@@ -144,7 +164,7 @@ class LauncherNotificationListener : NotificationListenerService() {
                 map[n.packageName] = text
             }
         }
-        _notifications.value = list.sortedByDescending { it.postTime }
+        _notifications.value = list.filterNot { it.key in hiddenKeys }.sortedByDescending { it.postTime }
         _snippets.value = map
     }
 
@@ -176,7 +196,7 @@ class LauncherNotificationListener : NotificationListenerService() {
         private val _notifications = MutableStateFlow<List<StatusBarNotification>?>(null)
         val notifications = _notifications.asStateFlow()
 
-        fun clearNotifications() { instance?.cancelAllNotifications() }
+        fun clearNotifications(entries: List<StatusBarNotification>) { instance?.clearPopup(entries) }
         fun dismissNotification(key: String) { instance?.cancelNotification(key) }
 
         private val _snippets = MutableStateFlow<Map<String, String>>(emptyMap())
