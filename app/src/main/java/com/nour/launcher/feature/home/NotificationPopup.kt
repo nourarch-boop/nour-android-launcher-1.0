@@ -66,7 +66,7 @@ internal fun NotificationPopupButton(accent: Color) {
                     val appIcon = remember(entry.packageName, entry.user, iconSize) {
                         val drawable = runCatching { pm.getApplicationIcon(entry.packageName) }
                             .getOrElse { pm.defaultActivityIcon }
-                        pm.getUserBadgedIcon(drawable, entry.user).toBitmap(iconSize, iconSize).asImageBitmap()
+                        drawable.toBitmap(iconSize, iconSize).asImageBitmap()
                     }
                     Row(Modifier.fillMaxWidth().clickable {
                         val launched = runCatching {
