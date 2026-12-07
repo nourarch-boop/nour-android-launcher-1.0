@@ -621,7 +621,8 @@ internal fun LauncherRootScreen(
                     )
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        NotificationPopupButton(plate.seed)
                         Text(
                             text = "Control",
                             color = plate.seed,

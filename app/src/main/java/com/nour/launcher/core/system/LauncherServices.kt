@@ -116,8 +116,21 @@ class LauncherNotificationListener : NotificationListenerService() {
         refreshMediaSession()
     }
 
+    private fun disconnect() {
+        if (instance === this) {
+            instance = null
+            _notifications.value = null
+            _snippets.value = emptyMap()
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        disconnect()
+        super.onListenerDisconnected()
+    }
+
     override fun onDestroy() {
-        if (instance === this) instance = null
+        disconnect()
         super.onDestroy()
     }
 
@@ -131,6 +144,7 @@ class LauncherNotificationListener : NotificationListenerService() {
                 map[n.packageName] = text
             }
         }
+        _notifications.value = list.sortedByDescending { it.postTime }
         _snippets.value = map
     }
 
@@ -158,6 +172,12 @@ class LauncherNotificationListener : NotificationListenerService() {
 
         private val _mediaState = MutableStateFlow(MediaPlaybackState())
         val mediaState: StateFlow<MediaPlaybackState> = _mediaState.asStateFlow()
+
+        private val _notifications = MutableStateFlow<List<StatusBarNotification>?>(null)
+        val notifications = _notifications.asStateFlow()
+
+        fun clearNotifications() { instance?.cancelAllNotifications() }
+        fun dismissNotification(key: String) { instance?.cancelNotification(key) }
 
         private val _snippets = MutableStateFlow<Map<String, String>>(emptyMap())
         val notificationSnippets: StateFlow<Map<String, String>> = _snippets.asStateFlow()
