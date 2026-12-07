@@ -4,6 +4,10 @@ import android.app.Notification
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -58,7 +62,13 @@ internal fun NotificationPopupButton(accent: Color) {
                     val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
                     val body = (n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
                         ?: n.extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
-                    Column(Modifier.fillMaxWidth().clickable {
+                    val iconSize = with(LocalDensity.current) { 36.dp.roundToPx() }
+                    val appIcon = remember(entry.packageName, entry.user, iconSize) {
+                        val drawable = runCatching { pm.getApplicationIcon(entry.packageName) }
+                            .getOrElse { pm.defaultActivityIcon }
+                        pm.getUserBadgedIcon(drawable, entry.user).toBitmap(iconSize, iconSize).asImageBitmap()
+                    }
+                    Row(Modifier.fillMaxWidth().clickable {
                         val launched = runCatching {
                             val target = n.contentIntent
                             if (target != null) target.send()
@@ -69,10 +79,13 @@ internal fun NotificationPopupButton(accent: Color) {
                             if (n.flags and Notification.FLAG_AUTO_CANCEL != 0) LauncherNotificationListener.dismissNotification(entry.key)
                             open = false
                         } else Toast.makeText(context, "This notification has no available destination.", Toast.LENGTH_SHORT).show()
-                    }.padding(vertical = 10.dp)) {
-                        Text(label, color = accent, style = MaterialTheme.typography.labelMedium)
-                        if (title.isNotBlank()) Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall)
-                        if (body.isNotBlank()) Text(body, color = Color.White)
+                    }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Image(appIcon, contentDescription = null, modifier = Modifier.size(36.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = accent, style = MaterialTheme.typography.labelMedium)
+                            if (title.isNotBlank()) Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall)
+                            if (body.isNotBlank()) Text(body, color = Color.White)
+                        }
                     }
                     HorizontalDivider(color = Color.White.copy(alpha = .2f))
                 }
