@@ -259,6 +259,7 @@ class LauncherActivity : ComponentActivity() {
                 darkMode = settings.darkMode
             ) {
                 val photo = com.nour.launcher.feature.settings.wallpaperImage(settings)
+                com.nour.launcher.feature.settings.SyncHomeWallpaper(photo, settings)
                 androidx.compose.foundation.layout.Box {
                 if (!showSettings && !showPermissionsWizard && photo != null) {
                     com.nour.launcher.feature.settings.WallpaperPhoto(photo, settings)

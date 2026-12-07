@@ -1,5 +1,8 @@
 package com.nour.launcher.feature.settings
 
+import android.app.WallpaperManager
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.content.Intent
@@ -13,11 +16,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.input.pointer.pointerInput
 import com.nour.launcher.core.model.LauncherSettingsState
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -25,7 +31,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun wallpaperImage(s: LauncherSettingsState): ImageBitmap? {
     val ctx = LocalContext.current
-    val original by produceState<android.graphics.Bitmap?>(null,s.wallpaperUri) {
+    val original by key(s.wallpaperUri) { produceState<Bitmap?>(null) {
         value = null
         if (s.wallpaperUri.isNotEmpty()) value = withContext(Dispatchers.IO) {
             runCatching { ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, Uri.parse(s.wallpaperUri))) { decoder, info, _ ->
@@ -34,9 +40,9 @@ internal fun wallpaperImage(s: LauncherSettingsState): ImageBitmap? {
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             } }.getOrNull()
         }
-    }
+    } }
     val bitmap = original ?: return null
-    val blurred by produceState(bitmap, bitmap, s.wallpaperBlur) {
+    val blurred by key(bitmap, s.wallpaperBlur) { produceState<Bitmap?>(null) {
         value = if (s.wallpaperBlur == 0f) bitmap else withContext(Dispatchers.Default) {
             val scale = minOf(1f, 720f / maxOf(bitmap.width, bitmap.height))
             val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap,
@@ -63,24 +69,70 @@ internal fun wallpaperImage(s: LauncherSettingsState): ImageBitmap? {
             }
             result
         }
-    }
-    return remember(blurred) { blurred.asImageBitmap() }
+    } }
+    return remember(blurred) { blurred?.asImageBitmap() }
+}
+
+private fun wallpaperBounds(photo: ImageBitmap, width: Int, height: Int, s: LauncherSettingsState): Rect {
+    val scale = maxOf(width.toFloat() / photo.width, height.toFloat() / photo.height)
+    val zoom = 1f + 2f * s.wallpaperZoom
+    val w = (if (s.wallpaperStretch) width.toFloat() else photo.width * scale) * zoom
+    val h = (if (s.wallpaperStretch) height.toFloat() else photo.height * scale) * zoom
+    val x = ((width - w) * s.wallpaperX).roundToInt()
+    val y = ((height - h) * s.wallpaperY).roundToInt()
+    return Rect(x, y, x + w.roundToInt().coerceAtLeast(1), y + h.roundToInt().coerceAtLeast(1))
 }
 
 @Composable
 internal fun WallpaperPhoto(photo: ImageBitmap, s: LauncherSettingsState) {
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-        val zoom = 1f + 2f * s.wallpaperZoom
-        val scale = maxOf(size.width / photo.width, size.height / photo.height)
-        val width = (if (s.wallpaperStretch) size.width else photo.width * scale) * zoom
-        val height = (if (s.wallpaperStretch) size.height else photo.height * scale) * zoom
-        drawContext.canvas.save()
+        val bounds = wallpaperBounds(photo, size.width.roundToInt(), size.height.roundToInt(), s)
+        clipRect {
+            drawImage(photo, dstOffset = IntOffset(bounds.left, bounds.top),
+                dstSize = IntSize(bounds.width(), bounds.height()))
+        }
+    }
+}
+
+private val wallpaperWrite = Mutex()
+
+@Composable
+internal fun SyncHomeWallpaper(photo: ImageBitmap?, s: LauncherSettingsState) {
+    val ctx = LocalContext.current
+    val record = remember { ctx.getSharedPreferences("system_wallpaper_sync", 0) }
+    val window = ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+    val width = window.width()
+    val height = window.height()
+    val signature = listOf(s.wallpaperUri, s.wallpaperBlur, s.wallpaperZoom, s.wallpaperX,
+        s.wallpaperY, s.wallpaperStretch, width, height).joinToString("|")
+    LaunchedEffect(signature, photo) {
+        if (s.wallpaperUri.isEmpty()) {
+            wallpaperWrite.withLock { record.edit().remove("applied").apply() }
+            return@LaunchedEffect
+        }
+        if (photo == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(450)
         try {
-            drawContext.canvas.clipRect(0f, 0f, size.width, size.height)
-            drawImage(photo, dstOffset = IntOffset(((size.width-width)*s.wallpaperX).roundToInt(),
-                ((size.height-height)*s.wallpaperY).roundToInt()),
-                dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)))
-        } finally { drawContext.canvas.restore() }
+            withContext(Dispatchers.IO) {
+                wallpaperWrite.withLock {
+                    if (record.getString("applied", null) == signature) return@withLock
+                    val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    try {
+                        android.graphics.Canvas(output).drawBitmap(photo.asAndroidBitmap(), null,
+                            wallpaperBounds(photo, width, height, s),
+                            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                        val id = WallpaperManager.getInstance(ctx).setBitmap(output, null, false, WallpaperManager.FLAG_SYSTEM)
+                        if (id <= 0) throw java.io.IOException("Android declined the wallpaper update")
+                        record.edit().putString("applied", signature).apply()
+                    } finally { output.recycle() }
+                }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            android.util.Log.w("HomeWallpaper", "Could not apply Home wallpaper", error)
+            Toast.makeText(ctx, "Could not update Android Home wallpaper", Toast.LENGTH_SHORT).show()
+        }
     }
 }
 
