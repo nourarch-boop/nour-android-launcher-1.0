@@ -177,7 +177,7 @@ internal fun LauncherRootScreen(
     onAddHomePage: () -> Unit,
     onRemoveLastHomePage: () -> Unit,
     onGestureAction: (GestureAction, suspend (Int) -> Unit) -> Unit,
-    onRequestAddWidget: (AppWidgetProviderInfo, homePage: Int?, NewWidgetPosition?) -> Unit,
+    onRequestAddWidget: (AppWidgetProviderInfo?, homePage: Int?, NewWidgetPosition?) -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     onMoveWidget: (WorkspaceItemEntity, Int, IntOffset, List<HomeIconMove>) -> Unit,
     onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
@@ -327,13 +327,14 @@ internal fun LauncherRootScreen(
         }
     }
 
-    fun findNewWidgetPosition(page: Int, provider: AppWidgetProviderInfo): NewWidgetPosition? {
+    fun findNewWidgetPosition(page: Int, provider: AppWidgetProviderInfo?): NewWidgetPosition? {
         val workspace = homeWorkspaceBounds[page]?.takeUnless { it.isEmpty } ?: return null
         val canvas = homeCanvasBounds[page]?.takeUnless { it.isEmpty } ?: return null
         val obstacles = placedWidgetBounds(page).values + listOfNotNull(favoritesBoundsOnPage(page)) +
             iconBoundsForPage(page, canvas)
         val height = with(density) { minOf(180, maxWidgetHeight).dp.roundToPx().toFloat() }
-        val minWidth = ceil(provider.minWidth / workspace.width * 100f).toInt().coerceIn(40, 100)
+        val minimumPx = provider?.minWidth ?: with(density) { 180.dp.roundToPx() }
+        val minWidth = ceil(minimumPx / workspace.width * 100f).toInt().coerceIn(40, 100)
         val widths = ((100 downTo minWidth step 10).toList() + minWidth).distinct()
         val xs = (listOf(workspace.left) + obstacles.map { ceil(it.right) + 1f }).distinct().sorted()
         val ys = (listOf(canvas.top) + obstacles.map { ceil(it.bottom) + 1f })

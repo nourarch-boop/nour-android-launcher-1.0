@@ -77,7 +77,7 @@ fun PreHome00Page(
 
         // 2. Unlimited User-Added Stacked Android AppWidgets
         items(widgetItems, key = { it.id }) { item ->
-            WorkspaceWidgetCard(item, widgetController, onRemoveWidget, onResizeWidget)
+            WorkspaceWidgetCard(item, widgetController, onRemoveWidget, onResizeWidget, speed)
         }
 
         // 3. "+ Add Widget" Pill at bottom of 00 Page

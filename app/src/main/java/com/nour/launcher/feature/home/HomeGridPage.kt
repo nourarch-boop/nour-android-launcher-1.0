@@ -177,7 +177,7 @@ internal fun HomeGridPage(
                     ) {
                         items(shelfWidgets, key = { it.id }) { widget ->
                             WorkspaceWidgetCard(
-                                widget, widgetController, onRemoveWidget, onResizeWidget,
+                                widget, widgetController, onRemoveWidget, onResizeWidget, speed,
                                 modifier = Modifier.fillParentMaxWidth(),
                                 maxHeightDp = maxWidgetHeight,
                                 onResizeDragChanged = onWidgetResizeDragChanged,
@@ -377,7 +377,7 @@ internal fun HomeGridPage(
                 for (widget in placedWidgets) {
                     key(widget.id) {
                         WorkspaceWidgetCard(
-                            widget, widgetController, onRemoveWidget, onResizeWidget,
+                            widget, widgetController, onRemoveWidget, onResizeWidget, speed,
                             modifier = Modifier.matchParentSize(),
                             maxHeightDp = maxWidgetHeight,
                             onResizeDragChanged = onWidgetResizeDragChanged,

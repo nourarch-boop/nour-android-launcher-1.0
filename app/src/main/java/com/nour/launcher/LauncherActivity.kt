@@ -41,6 +41,7 @@ import com.nour.launcher.core.model.GestureAction
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.MonthlyDataUsage
 import com.nour.launcher.core.model.NetworkSpeedSample
+import com.nour.launcher.core.data.RAM_WIDGET_KEY
 import com.nour.launcher.core.model.RecentAppCard
 import com.nour.launcher.core.system.HardwareControlState
 import com.nour.launcher.core.system.LauncherAccessibilityService
@@ -227,6 +228,7 @@ class LauncherActivity : ComponentActivity() {
             app.appRepository.loadInstalledApps()
             seedInitialHomeItemsIfEmpty()
             seedFavorites()
+            seedRamWidget()
             if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER && !multiCenterVisible) {
                 openMultiCenter()
             }
@@ -824,7 +826,11 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
-    private fun requestBindWidget(info: AppWidgetProviderInfo, homePage: Int?, position: NewWidgetPosition?) {
+    private fun requestBindWidget(info: AppWidgetProviderInfo?, homePage: Int?, position: NewWidgetPosition?) {
+        if (info == null) {
+            saveBoundWidget(null, homePage, position)
+            return
+        }
         if (pendingWidgetId != -1) return
         val widgetId = app.widgetController.appWidgetHost.allocateAppWidgetId()
         try {
@@ -849,7 +855,21 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
-    private fun saveBoundWidget(widgetId: Int, homePage: Int?, position: NewWidgetPosition?) {
+    private suspend fun seedRamWidget() {
+        val state = getSharedPreferences("ram_widget_setup", MODE_PRIVATE)
+        if (state.getBoolean("added", false)) return
+        app.database.withTransaction {
+            val dao = app.database.workspaceDao()
+            if (dao.listByContainer(WorkspaceContainer.PRE_HOME_00).none { it.componentKey == RAM_WIDGET_KEY }) {
+                val order = (dao.lastPosition(WorkspaceContainer.PRE_HOME_00) ?: 0) + 1
+                dao.upsert(WorkspaceItemEntity(type = "WIDGET", container = WorkspaceContainer.PRE_HOME_00,
+                    pageIndex = order, cellX = 0, cellY = order, componentKey = RAM_WIDGET_KEY, heightDp = 166))
+            }
+        }
+        state.edit().putBoolean("added", true).apply()
+    }
+
+    private fun saveBoundWidget(widgetId: Int?, homePage: Int?, position: NewWidgetPosition?) {
         lifecycleScope.launch {
             val dao = app.database.workspaceDao()
             val order = if (homePage == null) dao.countInContainer(WorkspaceContainer.PRE_HOME_00) + 1 else 0
@@ -862,6 +882,7 @@ class LauncherActivity : ComponentActivity() {
                     cellY = position?.point?.y ?: order,
                     spanX = position?.widthPercent ?: 1,
                     appWidgetId = widgetId,
+                    componentKey = if (widgetId == null) RAM_WIDGET_KEY else null,
                     heightDp = 180
                 )
             )

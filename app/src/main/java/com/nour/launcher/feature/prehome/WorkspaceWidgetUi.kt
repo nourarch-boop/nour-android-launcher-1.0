@@ -82,6 +82,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.drawToBitmap
 import com.nour.launcher.core.data.WorkspaceItemEntity
+import com.nour.launcher.core.data.RAM_WIDGET_KEY
+import com.nour.launcher.core.model.NetworkSpeedSample
 import com.nour.launcher.core.system.LauncherAppWidgetController
 import com.nour.launcher.core.ui.LocalNourColorPlate
 import com.nour.launcher.feature.home.WorkspaceDrag
@@ -140,6 +142,7 @@ internal fun WorkspaceWidgetCard(
     widgetController: LauncherAppWidgetController,
     onRemove: (WorkspaceItemEntity) -> Unit,
     onResize: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
+    speed: NetworkSpeedSample,
     modifier: Modifier = Modifier,
     maxHeightDp: Int = 480,
     positionForSize: ((widthPercent: Float, heightPx: Float) -> IntOffset)? = null,
@@ -148,7 +151,9 @@ internal fun WorkspaceWidgetCard(
     moving: Boolean = false,
     onResizeDragChanged: (Boolean) -> Unit = {}
 ) {
-    val widgetId = item.appWidgetId ?: return
+    val builtIn = item.componentKey == RAM_WIDGET_KEY
+    if (!builtIn && item.appWidgetId == null) return
+    val widgetId = item.id
     val plate = LocalNourColorPlate.current
     val gripColors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -179,7 +184,7 @@ internal fun WorkspaceWidgetCard(
             controlsVisible = false
         }
     }
-    val hostedWidget = remember(widgetId) { widgetController.getOrCreateView(widgetId) }
+    val hostedWidget = remember(item.appWidgetId) { item.appWidgetId?.let(widgetController::getOrCreateView) }
 
     LaunchedEffect(hostedWidget, bodySize, density, resizing) {
         if (hostedWidget != null && bodySize.width > 0 && bodySize.height > 0) {
@@ -233,12 +238,7 @@ internal fun WorkspaceWidgetCard(
                     else Modifier
                 )
         ) {
-            AndroidView(
-                factory = { context ->
-                    (hostedWidget?.parent as? ViewGroup)?.removeView(hostedWidget)
-                    hostedWidget ?: View(context)
-                },
-                modifier = Modifier.fillMaxSize().onSizeChanged { bodySize = it }
+            val bodyModifier = Modifier.fillMaxSize().onSizeChanged { bodySize = it }
                     .semantics {
                         customActions = listOf(CustomAccessibilityAction("Show widget controls") {
                             revealControls()
@@ -252,7 +252,17 @@ internal fun WorkspaceWidgetCard(
                             reveal = ::revealControls
                         )
                     )
-            )
+            if (builtIn) {
+                RamWidget(item.id, speed, bodyModifier)
+            } else {
+                AndroidView(
+                    factory = { context ->
+                        (hostedWidget?.parent as? ViewGroup)?.removeView(hostedWidget)
+                        hostedWidget ?: View(context)
+                    },
+                    modifier = bodyModifier
+                )
+            }
             if (resizing) {
                 Box(
                     modifier = Modifier.align(Alignment.BottomEnd)
@@ -388,7 +398,7 @@ internal fun WorkspaceWidgetPicker(
     title: String,
     widgetController: LauncherAppWidgetController,
     onDismiss: () -> Unit,
-    onSelect: (AppWidgetProviderInfo) -> Unit
+    onSelect: (AppWidgetProviderInfo?) -> Unit
 ) {
     val context = LocalContext.current
     val plate = LocalNourColorPlate.current
@@ -418,7 +428,19 @@ internal fun WorkspaceWidgetPicker(
                 modifier = Modifier.heightIn(max = 380.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (filtered.isEmpty()) item { Text("No matching widgets", color = plate.onSmokedMuted) }
+                val showRam = "Nour RAM Widget".contains(query.trim(), ignoreCase = true)
+                if (showRam) item(key = RAM_WIDGET_KEY) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(Color.White.copy(alpha = 0.06f)).clickable { onSelect(null) }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Nour RAM Widget", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("Add", color = plate.seed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (filtered.isEmpty() && !showRam) item { Text("No matching widgets", color = plate.onSmokedMuted) }
                 items(filtered, key = { (provider, _) -> provider.provider.flattenToString() }) { (provider, label) ->
                     Row(
                         modifier = Modifier.fillMaxWidth()

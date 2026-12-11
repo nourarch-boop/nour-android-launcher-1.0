@@ -17,6 +17,9 @@ Modern power-user Android 14+ Home Launcher built with **Kotlin + Jetpack Compos
 - **Top Status-Bar Floated Speed Pill:** Live download speed overlay over all apps with knob-controlled X/Y placement and direct drag unlock (zero notification clutter).
 
 ## Build
+
+**Nour RAM Widget** appears on the 00 Page when the launcher first opens after the update. It shows the phone’s battery level and charging state, download and upload speeds, and used RAM. Tap the widget to change its colors and transparency. Hold it to reveal the launcher’s layout controls. You can also select **Nour RAM Widget** from a Home page’s widget picker.
+
 ```bash
 gradle assembleDebug
 ```
