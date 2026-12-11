@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: keep Nour Hub's saved messages out of backups. -->
+<full-backup-content>
+    <exclude domain="database" path="nour_hub.db" />
+    <exclude domain="database" path="nour_hub.db-wal" />
+    <exclude domain="database" path="nour_hub.db-shm" />
+</full-backup-content>

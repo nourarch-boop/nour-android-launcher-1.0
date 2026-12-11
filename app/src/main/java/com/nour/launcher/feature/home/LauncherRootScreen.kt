@@ -146,6 +146,9 @@ internal fun LauncherRootScreen(
     mediaState: MediaPlaybackState,
     recentApps: List<RecentAppCard>,
     controlCenterVisible: Boolean,
+    hubVisible: Boolean,
+    onOpenHub: () -> Unit,
+    onDismissHub: () -> Unit,
     screenRecording: Boolean,
     onToggleScreenRecording: () -> Unit,
     searchVisible: Boolean,
@@ -525,7 +528,7 @@ internal fun LauncherRootScreen(
 
     val topPullBoundary = WindowInsets.statusBars.getTop(density) + with(density) { 48.dp.toPx() }
     val showHomeVolume = settings.volumeControl.enabled(VolumeControlOption.SHOW_CONTROL)
-    val launcherGesturesBlocked = dockGroupVisible || favoritesOpen || resizingWidget || controlCenterVisible || searchVisible || drawerVisible ||
+    val launcherGesturesBlocked = dockGroupVisible || favoritesOpen || resizingWidget || controlCenterVisible || hubVisible || searchVisible || drawerVisible ||
         isDraggingWorkspaceItem || movingHomeItem != null || pendingDropApp != null || popupApp != null
     BackHandler(dockGroupVisible) { dockGroupVisible = false }
 
@@ -623,7 +626,7 @@ internal fun LauncherRootScreen(
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        NotificationPopupButton(plate.seed)
+                        com.nour.launcher.feature.hub.HubButton(plate.seed, onOpenHub)
                         Text(
                             text = "Control",
                             color = plate.seed,
@@ -1016,6 +1019,9 @@ internal fun LauncherRootScreen(
             onCycleColorPlate = onCycleColorPlate,
             onDismiss = onDismissControlCenter
         )
+
+        // Nour Hub: every app's notifications in one inbox
+        com.nour.launcher.feature.hub.HubOverlay(visible = hubVisible, onDismiss = onDismissHub)
 
         // Floating Hardware Volume Knob HUD (2s Auto-Dismiss + Mute & Vibrate)
         FloatingVolumeKnobHud(

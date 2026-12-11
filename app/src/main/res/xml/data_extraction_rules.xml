@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer: keep Nour Hub's saved messages out of cloud backups and phone-to-phone transfers. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="nour_hub.db" />
+        <exclude domain="database" path="nour_hub.db-wal" />
+        <exclude domain="database" path="nour_hub.db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="nour_hub.db" />
+        <exclude domain="database" path="nour_hub.db-wal" />
+        <exclude domain="database" path="nour_hub.db-shm" />
+    </device-transfer>
+</data-extraction-rules>

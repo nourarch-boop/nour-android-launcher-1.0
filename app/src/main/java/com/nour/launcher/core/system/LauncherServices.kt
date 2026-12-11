@@ -13,6 +13,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
 import com.nour.launcher.LauncherActivity
+import com.nour.launcher.core.hub.NourHub
 import com.nour.launcher.core.model.MediaPlaybackState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -117,22 +118,27 @@ class LauncherNotificationListener : NotificationListenerService() {
         if (dismissible.isNotEmpty()) cancelNotifications(dismissible.toTypedArray())
     }
 
+    private val hub by lazy { NourHub.get(this) }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
         refreshNotifications()
         refreshMediaSession()
+        runCatching { activeNotifications?.toList() }.getOrNull()?.let { hub.onSnapshot(it) }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         refreshNotifications()
         refreshMediaSession()
+        if (sbn != null) hub.onPosted(sbn)
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         if (sbn != null && hiddenKeys.remove(sbn.key)) saveHiddenKeys()
         refreshNotifications()
         refreshMediaSession()
+        if (sbn != null) hub.onRemoved(sbn, reason)
     }
 
     private fun disconnect() {
@@ -198,6 +204,9 @@ class LauncherNotificationListener : NotificationListenerService() {
 
         fun clearNotifications(entries: List<StatusBarNotification>) { instance?.clearPopup(entries) }
         fun dismissNotification(key: String) { instance?.cancelNotification(key) }
+        fun snooze(key: String, durationMs: Long) {
+            if (durationMs > 0) runCatching { instance?.snoozeNotification(key, durationMs) }
+        }
 
         private val _snippets = MutableStateFlow<Map<String, String>>(emptyMap())
         val notificationSnippets: StateFlow<Map<String, String>> = _snippets.asStateFlow()

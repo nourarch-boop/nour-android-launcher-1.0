@@ -72,6 +72,7 @@ class LauncherActivity : ComponentActivity() {
     private var canSearchContacts by mutableStateOf(false)
     private var contactsPermissionBlocked = false
     private var controlCenterVisible by mutableStateOf(false)
+    private var hubVisible by mutableStateOf(false)
     private var searchVisible by mutableStateOf(false)
     private var drawerVisible by mutableStateOf(false)
     private var multiCenterVisible by mutableStateOf(false)
@@ -230,6 +231,7 @@ class LauncherActivity : ComponentActivity() {
             if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER && !multiCenterVisible) {
                 openMultiCenter()
             }
+            if (intent.action == ACTION_OPEN_HUB) openHub()
         }
         NetworkSpeedStatusService.start(this)
 
@@ -331,6 +333,9 @@ class LauncherActivity : ComponentActivity() {
                             mediaState = mediaState,
                             recentApps = recentApps,
                             controlCenterVisible = controlCenterVisible,
+                            hubVisible = hubVisible,
+                            onOpenHub = ::openHub,
+                            onDismissHub = { hubVisible = false },
                             screenRecording = screenRecording,
                             onToggleScreenRecording = ::toggleScreenRecording,
                             searchVisible = searchVisible,
@@ -540,14 +545,23 @@ class LauncherActivity : ComponentActivity() {
             searchVisible = false
             drawerVisible = false
             multiCenterVisible = false
+            hubVisible = false
             hwState = app.hardwareBridge.readState()
             controlCenterVisible = true
+            return
+        }
+        if (intent.action == ACTION_OPEN_HUB) {
+            showSettings = false
+            showPermissionsWizard = false
+            volumeHudVisible = false
+            openHub()
             return
         }
         if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER) {
             showSettings = false
             showPermissionsWizard = false
             controlCenterVisible = false
+            hubVisible = false
             searchVisible = false
             drawerVisible = false
             volumeHudVisible = false
@@ -557,6 +571,7 @@ class LauncherActivity : ComponentActivity() {
         // Pressing the phone's Home button dismisses all overlays and returns to the primary Home page
         showSettings = false
         controlCenterVisible = false
+        hubVisible = false
         searchVisible = false
         drawerVisible = false
         multiCenterVisible = false
@@ -767,6 +782,14 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
+    private fun openHub() {
+        controlCenterVisible = false
+        searchVisible = false
+        drawerVisible = false
+        multiCenterVisible = false
+        hubVisible = true
+    }
+
     private fun openMultiCenter() {
         recentApps = app.recentAppsProvider.loadRecentApps()
         multiCenterVisible = true
@@ -787,6 +810,7 @@ class LauncherActivity : ComponentActivity() {
             GestureAction.OPEN_END_PAGE -> lifecycleScope.launch { scrollToPage(2) }
             GestureAction.OPEN_PRE_HOME -> lifecycleScope.launch { scrollToPage(0) }
             GestureAction.OPEN_MULTI_CENTER -> openMultiCenter()
+            GestureAction.OPEN_HUB -> openHub()
             GestureAction.OPEN_SETTINGS -> {
                 openVolumeTab = false
                 showSettings = true
@@ -942,5 +966,6 @@ class LauncherActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_OPEN_CONTROL_CENTER = "com.nour.launcher.ACTION_OPEN_CONTROL_CENTER"
+        const val ACTION_OPEN_HUB = "com.nour.launcher.ACTION_OPEN_HUB"
     }
 }

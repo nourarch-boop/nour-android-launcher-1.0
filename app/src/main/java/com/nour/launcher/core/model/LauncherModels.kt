@@ -64,6 +64,7 @@ enum class GestureAction(val label: String) {
     OPEN_END_PAGE("Open End Page (EP)"),
     OPEN_PRE_HOME("Open 00 Page (Widgets)"),
     OPEN_MULTI_CENTER("Open Multi Center"),
+    OPEN_HUB("Open Nour Hub"),
     OPEN_SETTINGS("Open Launcher Settings"),
     TAKE_SCREENSHOT("Take Screenshot"),
     LOCK_SCREEN("Lock Screen"),
