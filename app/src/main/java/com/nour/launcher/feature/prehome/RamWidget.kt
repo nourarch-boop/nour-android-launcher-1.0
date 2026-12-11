@@ -29,10 +29,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nour.launcher.core.model.NetworkSpeedSample
+import com.nour.launcher.core.model.HomeStylePreset
+import com.nour.launcher.feature.home.DateAndRamRow
 import com.nour.launcher.feature.settings.SeedColorPickerDialog
+import com.nour.launcher.feature.settings.KnobControlRow
+import com.nour.launcher.feature.settings.seedHex
+import com.nour.launcher.core.ui.LocalNourColorPlate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
@@ -40,7 +47,13 @@ import kotlinx.coroutines.flow.flowOn
 import java.util.Locale
 import kotlin.math.*
 
-private data class DeviceLevels(val battery: Int? = null, val ram: Int? = null, val power: String = "BATTERY")
+private data class DeviceLevels(
+    val battery: Int? = null,
+    val ram: Int? = null,
+    val power: String = "BATTERY",
+    val totalBytes: Long = 0,
+    val availableBytes: Long = 0
+)
 
 private fun deviceLevels(context: Context) = flow {
     val manager = context.getSystemService(ActivityManager::class.java)
@@ -60,7 +73,7 @@ private fun deviceLevels(context: Context) = flow {
         }
         manager?.getMemoryInfo(mem)
         val ram = if (mem.totalMem > 0) ((1.0 - mem.availMem.toDouble() / mem.totalMem) * 100).roundToInt().coerceIn(0, 100) else null
-        emit(DeviceLevels(percent, ram, power))
+        emit(DeviceLevels(percent, ram, power, mem.totalMem, mem.availMem.coerceIn(0, mem.totalMem)))
         delay(5000)
     }
 }.flowOn(Dispatchers.IO)
@@ -73,60 +86,109 @@ private val themes = mapOf(
     "Rose" to listOf(0xfff2a8d2, 0xfface3cc, 0xffccb7ff, 0xffdfb7de, 0xff392a3a)
 ).mapValues { (_, values) -> values.map(Long::toInt) }
 
+internal class RamAppearance(private val prefs: android.content.SharedPreferences) {
+    var palette by mutableStateOf(themes.getValue("Violet").mapIndexed { i, c -> prefs.getInt("color$i", c) })
+        private set
+    var transparency by mutableIntStateOf(prefs.getInt("transparency", 0).coerceIn(0, 65))
+        private set
+
+    fun changeColors(colors: List<Int>) {
+        palette = colors
+        prefs.edit().apply { colors.forEachIndexed { i, color -> putInt("color$i", color) } }.apply()
+    }
+
+    fun changeTransparency(percent: Int) {
+        if (percent == transparency) return
+        transparency = percent
+        prefs.edit().putInt("transparency", percent).apply()
+    }
+}
+
 @Composable
-internal fun RamWidget(id: Long, speed: NetworkSpeedSample, modifier: Modifier = Modifier) {
+internal fun rememberRamAppearance(id: Long): RamAppearance {
     val context = LocalContext.current.applicationContext
-    val prefs = remember(id) { context.getSharedPreferences("ram_widget_$id", Context.MODE_PRIVATE) }
-    var palette by remember(prefs) { mutableStateOf(themes.getValue("Violet").mapIndexed { i, color -> prefs.getInt("color$i", color) }) }
-    var transparency by remember(prefs) { mutableIntStateOf(prefs.getInt("transparency", 0).coerceIn(0, 65)) }
+    return remember(context, id) { RamAppearance(context.getSharedPreferences("ram_widget_$id", Context.MODE_PRIVATE)) }
+}
+
+@Composable
+internal fun RamWidget(id: Long, speed: NetworkSpeedSample, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val appearance = rememberRamAppearance(id)
     var edit by rememberSaveable(id) { mutableStateOf(false) }
-    var editingColor by rememberSaveable(id) { mutableIntStateOf(-1) }
+    RamReadout(appearance, speed, modifier.clickable(onClickLabel = "Change widget appearance") { edit = true }, compact)
+    if (edit) {
+        AlertDialog(onDismissRequest = { edit = false }, title = { Text("Nour RAM Widget") },
+            containerColor = Color(0xff151c24), titleContentColor = Color.White,
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { RamAppearanceControls(appearance) } },
+            confirmButton = { TextButton(onClick = { edit = false }) { Text("Done") } })
+    }
+}
+
+@Composable
+internal fun RamReadout(appearance: RamAppearance, speed: NetworkSpeedSample, modifier: Modifier, compact: Boolean = false,
+    showMemoryDetails: Boolean = false, datePreview: HomeStylePreset? = null) {
+    val context = LocalContext.current.applicationContext
     val levels by remember(context) { deviceLevels(context) }.collectAsStateWithLifecycle(DeviceLevels())
-    val face = remember(palette) { RamWidgetFace(palette) }
+    val face = remember(appearance.palette) { RamWidgetFace(appearance.palette) }
     val download = String.format(Locale.getDefault(), "%.2f MB/s", speed.downloadBytesPerSec / 1e6)
     val upload = String.format(Locale.getDefault(), "%.2f MB/s", speed.uploadBytesPerSec / 1e6)
     val battery = levels.battery?.let { "$it%" } ?: "—"
     val ram = levels.ram?.let { "$it%" } ?: "—"
-    ComposeCanvas(modifier.clickable(onClickLabel = "Change widget appearance") { edit = true }
-        .semantics { contentDescription = "Nour RAM Widget. Battery $battery, ${levels.power}. Download $download. Upload $upload. RAM $ram." }
-        .alpha(1f - transparency / 100f)) {
-        face.draw(drawContext.canvas.nativeCanvas, size.width, size.height, battery, ram, levels, download, upload)
+    val dial: @Composable (Modifier) -> Unit = { slot ->
+        ComposeCanvas(slot
+        .semantics { contentDescription = "Nour RAM Widget. Battery $battery, ${levels.power}. Download $download. Upload $upload. RAM used $ram." }
+        .alpha(1f - appearance.transparency / 100f)) {
+            face.draw(drawContext.canvas.nativeCanvas, size.width, size.height, battery, ram, levels, download, upload, compact)
+        }
     }
-    fun setColors(newColors: List<Int>) {
-        palette = newColors
-        prefs.edit().apply { newColors.forEachIndexed { i, color -> putInt("color$i", color) } }.apply()
-    }
-    if (edit && editingColor == -1) {
-        AlertDialog(onDismissRequest = { edit = false }, title = { Text("Nour RAM Widget") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Transparency · $transparency%")
-                    Slider(value = transparency.toFloat(), valueRange = 0f..65f,
-                        onValueChange = { transparency = it.roundToInt() },
-                        onValueChangeFinished = { prefs.edit().putInt("transparency", transparency).apply() })
-                    Text("Color theme", style = MaterialTheme.typography.titleSmall)
-                    themes.entries.chunked(2).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { (name, colors) ->
-                                FilterChip(selected = colors == palette, onClick = { setColors(colors) }, label = { Text(name) })
-                            }
-                        }
-                    }
-                    colorParts.forEachIndexed { i, label ->
-                        Row(Modifier.fillMaxWidth().clickable { editingColor = i }.heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(22.dp).background(Color(palette[i]), CircleShape))
-                            Spacer(Modifier.width(12.dp))
-                            Text(label)
-                        }
-                    }
+    if (datePreview == null) dial(modifier) else DateAndRamRow(datePreview, modifier, dial)
+    if (showMemoryDetails && levels.totalBytes > 0) {
+        val used = levels.totalBytes - levels.availableBytes
+        val amounts = listOf("Used" to used, "Available" to levels.availableBytes, "Total" to levels.totalBytes)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            amounts.forEach { (label, bytes) ->
+                Column {
+                    Text(label, color = LocalNourColorPlate.current.onSmokedMuted, fontSize = 12.sp)
+                    Text(String.format(Locale.getDefault(), "%.1f GiB", bytes / 1073741824.0),
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
-            }, confirmButton = { TextButton(onClick = { edit = false }) { Text("Done") } })
+            }
+        }
     }
-    if (edit && editingColor in palette.indices) {
+}
+
+@Composable
+internal fun RamAppearanceControls(appearance: RamAppearance) {
+    val plate = LocalNourColorPlate.current
+    val palette = appearance.palette
+    var editingColor by rememberSaveable { mutableIntStateOf(-1) }
+    KnobControlRow("Transparency", "${appearance.transparency}%", appearance.transparency / 65f) {
+        appearance.changeTransparency((it * 65).roundToInt().coerceIn(0, 65))
+    }
+    Text("Color theme", color = plate.seed, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    themes.entries.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { (name, colors) ->
+                FilterChip(selected = colors == palette, onClick = { appearance.changeColors(colors) },
+                    label = { Text(name) }, modifier = Modifier.weight(1f),
+                    leadingIcon = { Box(Modifier.size(12.dp).background(Color(colors.first()), CircleShape)) },
+                    colors = FilterChipDefaults.filterChipColors(labelColor = Color.White,
+                        selectedLabelColor = Color.White, selectedContainerColor = Color(0xff384650)))
+            }
+        }
+    }
+    colorParts.forEachIndexed { i, label ->
+        Row(Modifier.fillMaxWidth().clickable { editingColor = i }.heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(22.dp).background(Color(palette[i]), CircleShape))
+            Spacer(Modifier.width(12.dp))
+            Text(label, color = Color.White, modifier = Modifier.weight(1f))
+            Text("#" + seedHex(palette[i].toLong()), color = plate.onSmokedMuted, fontSize = 12.sp)
+        }
+    }
+    if (editingColor in palette.indices) {
         val i = editingColor
         SeedColorPickerDialog(initialArgb = palette[i].toLong() and 0xffffffffL, title = colorParts[i],
-            onApply = { value -> setColors(palette.toMutableList().apply { set(i, value.toInt()) }); editingColor = -1 },
+            onApply = { value -> appearance.changeColors(palette.toMutableList().apply { set(i, value.toInt()) }); editingColor = -1 },
             onDismiss = { editingColor = -1 })
     }
 }
@@ -141,10 +203,12 @@ private class RamWidgetFace(private val colors: List<Int>) {
     private val gradient = LinearGradient(0f, 0f, 431f, 194f,
         ColorUtils.blendARGB(surface, -1, .045f), ColorUtils.blendARGB(surface, android.graphics.Color.BLACK, .23f), Shader.TileMode.CLAMP)
 
-    fun draw(c: Canvas, width: Float, height: Float, battery: String, ram: String, levels: DeviceLevels, down: String, up: String) {
-        val factor = min(width / 431f, height / 194f)
+    fun draw(c: Canvas, width: Float, height: Float, battery: String, ram: String, levels: DeviceLevels, down: String, up: String, compact: Boolean) {
+        val w = if (compact) 216f else 431f
+        val h = if (compact) 90f else 194f
+        val factor = min(width / w, height / h)
         c.save()
-        c.translate((width - 431 * factor) / 2, (height - 194 * factor) / 2)
+        c.translate((width - w * factor) / 2, (height - h * factor) / 2)
         c.scale(factor, factor)
         fun fill(color: Int) { paint.style = Paint.Style.FILL; paint.color = color }
         fun stroke(color: Int, weight: Float) { paint.style = Paint.Style.STROKE; paint.color = color; paint.strokeWidth = weight; paint.strokeCap = Paint.Cap.ROUND }
@@ -153,9 +217,26 @@ private class RamWidgetFace(private val colors: List<Int>) {
             c.drawText(value, x, y, paint)
         }
         fill(surface); paint.shader = gradient
-        c.drawRoundRect(1f, 1f, 430f, 193f, 96f, 96f, paint)
+        c.drawRoundRect(1f, 1f, w-1f, h-1f, h/2, h/2, paint)
         paint.shader = null
-        stroke(track, 1.2f); c.drawRoundRect(1f, 1f, 430f, 193f, 96f, 96f, paint)
+        stroke(track, 1.2f); c.drawRoundRect(1f, 1f, w-1f, h-1f, h/2, h/2, paint)
+        if (compact) {
+            stroke(track, 5f); c.drawArc(12f, 15f, 72f, 75f, 135f, 270f, false, paint)
+            levels.battery?.takeIf { it > 0 }?.let {
+                stroke(colors[0], 5f); c.drawArc(12f, 15f, 72f, 75f, 135f, it*2.7f, false, paint)
+            }
+            label(battery, 42f, 48f, 17f, ink, Paint.Align.CENTER)
+            label(levels.power, 42f, 61f, 7.5f, muted, Paint.Align.CENTER)
+            label("↓", 82f, 28f, 15f, colors[1]); label(down, 97f, 28f, 14f, ink)
+            label("↑", 82f, 48f, 15f, colors[2]); label(up, 97f, 48f, 14f, ink)
+            label("RAM USED", 84f, 66f, 11f, muted); label(ram, 187f, 66f, 13f, colors[3], Paint.Align.RIGHT)
+            fill(track); c.drawRoundRect(84f, 72f, 187f, 75f, 1.5f, 1.5f, paint)
+            levels.ram?.takeIf { it > 0 }?.let {
+                fill(colors[3]); c.drawRoundRect(84f, 72f, 84f+1.03f*it, 75f, 1.5f, 1.5f, paint)
+            }
+            c.restore()
+            return
+        }
         fill(ColorUtils.blendARGB(surface, android.graphics.Color.BLACK, .13f)); c.drawCircle(100f, 97f, 82f, paint)
         stroke(track, 1f); c.drawCircle(100f, 97f, 82f, paint)
         stroke(ColorUtils.blendARGB(surface, ink, .5f), 1f)
@@ -175,7 +256,7 @@ private class RamWidgetFace(private val colors: List<Int>) {
         label("DOWNLOAD", 215f, 46f, 11f, muted); label(down, 215f, 69f, 20f, ink)
         label("UPLOAD", 215f, 89f, 11f, muted); label(up, 215f, 112f, 20f, ink)
         stroke(track, 1f); c.drawLine(198f, 124f, 384f, 124f, paint)
-        label("RAM", 198f, 148f, 13f, muted); label(ram, 384f, 148f, 17f, colors[3], Paint.Align.RIGHT)
+        label("RAM USED", 198f, 148f, 13f, muted); label(ram, 384f, 148f, 17f, colors[3], Paint.Align.RIGHT)
         fill(track); c.drawRoundRect(198f, 158f, 384f, 163f, 2.5f, 2.5f, paint)
         levels.ram?.takeIf { it > 0 }?.let {
             fill(colors[3]); c.drawRoundRect(198f, 158f, 198 + it*1.86f, 163f, 2.5f, 2.5f, paint)

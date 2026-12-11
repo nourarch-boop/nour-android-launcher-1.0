@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +73,7 @@ import com.nour.launcher.core.model.NetworkSpeedSample
 import com.nour.launcher.core.system.LauncherAppWidgetController
 import com.nour.launcher.core.ui.FramelessAppIcon
 import com.nour.launcher.feature.prehome.WorkspaceWidgetCard
+import com.nour.launcher.feature.prehome.RamWidget
 import com.nour.launcher.feature.prehome.addWidgetOnLongPress
 import com.nour.launcher.feature.prehome.maximumHomeWidgetHeight
 import com.nour.launcher.core.ui.LocalNourColorPlate
@@ -89,6 +92,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun HomeGridPage(
     pageIndex: Int,
+    dateRowWidget: WorkspaceItemEntity?,
     favoritesShortcut: @Composable (Modifier) -> Unit,
     showDefaultFavorites: Boolean,
     positionedFavorites: WorkspaceItemEntity?,
@@ -134,7 +138,11 @@ internal fun HomeGridPage(
                 Modifier.fillMaxWidth().heightIn(min = FavoritesShortcutSize),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HomeStyleHeader(
+                if (dateRowWidget != null) {
+                    DateAndRamRow(settings.homeStylePreset, Modifier.weight(1f)) { slot ->
+                        RamWidget(dateRowWidget.id, speed, slot, compact = true)
+                    }
+                } else HomeStyleHeader(
                     preset = settings.homeStylePreset,
                     speed = speed,
                     ramRefreshTick = ramRefreshTick,
@@ -407,6 +415,28 @@ internal fun HomeGridPage(
             }
 
         }
+    }
+}
+
+@Composable
+internal fun DateAndRamRow(
+    preset: HomeStylePreset,
+    modifier: Modifier = Modifier,
+    widget: @Composable (Modifier) -> Unit
+) {
+    val today = LocalDate.now()
+    val plate = LocalNourColorPlate.current
+    val dateSurface = if (preset == HomeStylePreset.COLOR_PLATE_MINIMAL)
+        Modifier.background(plate.smokedSurface, RoundedCornerShape(16.dp)) else Modifier
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(.9f).then(dateSurface).padding(horizontal = 6.dp, vertical = 6.dp)) {
+            Text(today.format(DateTimeFormatter.ofPattern("EEEE")), color = plate.onSmokedMuted,
+                fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(today.format(DateTimeFormatter.ofPattern("MMM d")), color = Color.White,
+                fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(4.dp))
+        widget(Modifier.weight(1.75f).aspectRatio(2.4f))
     }
 }
 

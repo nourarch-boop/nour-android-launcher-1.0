@@ -227,7 +227,12 @@ internal fun LauncherRootScreen(
     )
     val searchIndex = remember(apps) { LauncherAppSearchIndex(apps) }
     val homeItemsByPage by rememberUpdatedState(remember(homeItems) { homeItems.groupBy { it.pageIndex } })
-    val homeWidgetsByPage by rememberUpdatedState(remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } })
+    val dateRowWidget = homeWidgets.find {
+        it.id == settings.dateRowWidgetId && it.pageIndex == 0 && it.componentKey == com.nour.launcher.core.data.RAM_WIDGET_KEY
+    }
+    val homeWidgetsByPage by rememberUpdatedState(remember(homeWidgets, dateRowWidget) {
+        homeWidgets.filter { it.id != dateRowWidget?.id }.sortedBy { it.id }.groupBy { it.pageIndex }
+    })
     var widgetPickerPage by remember { mutableStateOf<Int?>(null) }
     var pendingDropApp by remember { mutableStateOf<AppInfo?>(null) }
     var dockPicker by remember { mutableStateOf(false) }
@@ -729,6 +734,7 @@ internal fun LauncherRootScreen(
                         else -> {
                             val homeIdx = page - 1
                             HomeGridPage(
+                                dateRowWidget = dateRowWidget,
                                 pageIndex = homeIdx,
                                 favoritesShortcut = { shortcutModifier ->
                                     FavoritesShortcut(

@@ -49,6 +49,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val LOCK_ASPECT = booleanPreferencesKey("lock_aspect")
         val PAGE_TRANSITION = stringPreferencesKey("page_transition")
         val HOME_PAGE_COUNT = intPreferencesKey("home_page_count")
+        val DATE_ROW_WIDGET = longPreferencesKey("date_row_widget_id")
         val TRANSITION_MS = intPreferencesKey("transition_ms")
         val MULTI_CENTER_TILT = floatPreferencesKey("multi_center_tilt")
         val DATA_CAP_GB = floatPreferencesKey("monthly_data_cap_gb")
@@ -93,6 +94,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             iconHeightPx = p[Keys.ICON_H_PX] ?: 144,
             lockIconAspectRatio = p[Keys.LOCK_ASPECT] ?: true,
             homePageCount = (p[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, 9),
+            dateRowWidgetId = p[Keys.DATE_ROW_WIDGET] ?: 0L,
             pageTransition = p[Keys.PAGE_TRANSITION]?.let { runCatching { PageTransitionEffect.valueOf(it) }.getOrNull() }
                 ?: PageTransitionEffect.CUBE_3D,
             transitionDurationMs = (p[Keys.TRANSITION_MS] ?: 150).coerceIn(90, 400),
@@ -135,6 +137,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                 iconHeightPx = p[Keys.ICON_H_PX] ?: 144,
                 lockIconAspectRatio = p[Keys.LOCK_ASPECT] ?: true,
                 homePageCount = (p[Keys.HOME_PAGE_COUNT] ?: 1).coerceIn(1, 9),
+                dateRowWidgetId = p[Keys.DATE_ROW_WIDGET] ?: 0L,
                 pageTransition = p[Keys.PAGE_TRANSITION]?.let { runCatching { PageTransitionEffect.valueOf(it) }.getOrNull() } ?: PageTransitionEffect.CUBE_3D,
                 transitionDurationMs = (p[Keys.TRANSITION_MS] ?: 150).coerceIn(90, 400),
                 multiCenterTiltDeg = p[Keys.MULTI_CENTER_TILT] ?: -15f,
@@ -167,6 +170,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             p[Keys.ICON_H_PX] = next.iconHeightPx.coerceIn(72, 240)
             p[Keys.LOCK_ASPECT] = next.lockIconAspectRatio
             p[Keys.HOME_PAGE_COUNT] = next.homePageCount.coerceIn(1, 9)
+            p[Keys.DATE_ROW_WIDGET] = next.dateRowWidgetId
             p[Keys.PAGE_TRANSITION] = next.pageTransition.name
             p[Keys.TRANSITION_MS] = next.transitionDurationMs.coerceIn(90, 400)
             p[Keys.MULTI_CENTER_TILT] = next.multiCenterTiltDeg.coerceIn(-30f, 0f)

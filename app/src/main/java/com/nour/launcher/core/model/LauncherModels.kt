@@ -91,6 +91,7 @@ data class LauncherSettingsState(
     val lockIconAspectRatio: Boolean = true,
     // Page Control
     val homePageCount: Int = 1,
+    val dateRowWidgetId: Long = 0L,
     val pageTransition: PageTransitionEffect = PageTransitionEffect.CUBE_3D,
     val transitionDurationMs: Int = 150,
     val multiCenterTiltDeg: Float = -15f,

@@ -29,6 +29,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.lifecycleScope
@@ -244,7 +246,8 @@ class LauncherActivity : ComponentActivity() {
             val dockItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.DOCK).collectAsState(initial = emptyList())
             val preHomeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.PRE_HOME_00).collectAsState(initial = emptyList())
             val homeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME_WIDGET).collectAsState(initial = emptyList())
-            val speed by app.speedMonitor.observeSpeed(1000L).collectAsState(initial = NetworkSpeedSample())
+            val speed by remember { app.speedMonitor.observeSpeed(1000L) }
+                .collectAsStateWithLifecycle(initialValue = NetworkSpeedSample())
             val mediaState by LauncherNotificationListener.mediaState.collectAsState()
             val screenRecording by ScreenRecordingService.isRecording.collectAsState()
 
@@ -281,6 +284,10 @@ class LauncherActivity : ComponentActivity() {
                     showSettings -> {
                         SettingsScreen(
                             startOnVolume = openVolumeTab,
+                            ramWidgets = remember(homeWidgets, preHomeWidgets) {
+                                (homeWidgets + preHomeWidgets).filter { it.componentKey == RAM_WIDGET_KEY }
+                            },
+                            speed = speed,
                             settings = settings,
                             soundBarsAllowed = soundBarsAllowed,
                             onRequestSoundBars = ::requestSoundBarsAccess,

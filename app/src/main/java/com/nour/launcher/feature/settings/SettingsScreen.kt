@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nour.launcher.core.model.AppInfo
+import com.nour.launcher.core.model.NetworkSpeedSample
+import com.nour.launcher.core.data.WorkspaceItemEntity
 import com.nour.launcher.core.model.DockStyle
 import com.nour.launcher.core.model.GestureAction
 import com.nour.launcher.core.model.GestureTrigger
@@ -64,7 +67,7 @@ private enum class SettingsTab(val title: String) {
     APPEARANCE("Appearance"),
     PAGE_CONTROL("Page Control"),
     GESTURES("Gestures"),
-    VOLUME_CONTROL("Volume Control"), WALLPAPER("Wallpaper")
+    VOLUME_CONTROL("Volume Control"), WALLPAPER("Wallpaper"), RAM_WIDGET("RAM Widget")
 }
 
 private val PresetSeedColors = listOf(
@@ -83,6 +86,8 @@ private val PresetSeedColors = listOf(
 @Composable
 fun SettingsScreen(
     startOnVolume: Boolean,
+    ramWidgets: List<WorkspaceItemEntity>,
+    speed: NetworkSpeedSample,
     settings: LauncherSettingsState,
     previewApp: AppInfo?,
     onUpdateSettings: ((LauncherSettingsState) -> LauncherSettingsState) -> Unit,
@@ -96,7 +101,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val plate = LocalNourColorPlate.current
-    var activeTab by remember { mutableStateOf(if (startOnVolume) SettingsTab.VOLUME_CONTROL else SettingsTab.APPEARANCE) }
+    var activeTab by rememberSaveable { mutableStateOf(if (startOnVolume) SettingsTab.VOLUME_CONTROL else SettingsTab.APPEARANCE) }
     var showSeedPicker by rememberSaveable { mutableStateOf(false) }
     var showIconSizePreview by rememberSaveable { mutableStateOf(false) }
 
@@ -151,36 +156,44 @@ fun SettingsScreen(
         }
 
         // Section Tabs
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SettingsTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) plate.seed else Color.White.copy(alpha = 0.08f))
-                        .clickable { activeTab = tab }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = tab.title,
-                        color = if (selected) Color(0xFF06130E) else Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            val columns = if (maxWidth >= 600.dp) SettingsTab.entries.size else 3
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SettingsTab.entries.chunked(columns).forEach { tabs ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        tabs.forEach { tab ->
+                            val selected = tab == activeTab
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (selected) plate.seed else Color.White.copy(alpha = 0.08f))
+                                    .clickable { activeTab = tab }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tab.title,
+                                    color = if (selected) Color(0xFF06130E) else Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
+        if (activeTab == SettingsTab.RAM_WIDGET) {
+            RamWidgetSettingsPanel(ramWidgets, speed, settings) { id ->
+                onUpdateSettings { it.copy(dateRowWidgetId = id) }
+            }
+            return@Column
+        }
         if (activeTab == SettingsTab.WALLPAPER) wallpaperPreview()
         if (activeTab == SettingsTab.VOLUME_CONTROL) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -194,6 +207,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             when (activeTab) {
+                SettingsTab.RAM_WIDGET -> Unit // This tab keeps its preview above the scrolling controls.
                 SettingsTab.APPEARANCE -> {
                     // 1. Home Style Preset (All 3 Options)
                     item {
