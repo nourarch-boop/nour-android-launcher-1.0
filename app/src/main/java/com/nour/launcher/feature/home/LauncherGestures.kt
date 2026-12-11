@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import com.nour.launcher.core.model.GestureTrigger
@@ -27,7 +27,7 @@ fun Modifier.launcherGestures(
     fastControlPullEnabled: Boolean,
     fastNotificationsPullEnabled: Boolean,
     fastMultiCenterSwipeEnabled: Boolean,
-    excludedStartBounds: Rect = Rect.Zero,
+    excludeStart: (Offset) -> Boolean,
     onTrigger: (GestureTrigger, startedAtTop: Boolean) -> Unit
 ): Modifier {
     val trigger by rememberUpdatedState(onTrigger)
@@ -36,7 +36,7 @@ fun Modifier.launcherGestures(
     val canPullControl by rememberUpdatedState(fastControlPullEnabled)
     val canPullNotifications by rememberUpdatedState(fastNotificationsPullEnabled)
     val canOpenMultiCenter by rememberUpdatedState(fastMultiCenterSwipeEnabled)
-    val excludedBounds by rememberUpdatedState(excludedStartBounds)
+    val shouldExcludeStart by rememberUpdatedState(excludeStart)
 
     return pointerInput(Unit) {
         var lastTapTime = 0L
@@ -46,7 +46,10 @@ fun Modifier.launcherGestures(
 
         awaitEachGesture {
             val firstDown = awaitFirstDown(requireUnconsumed = false)
-            if (excludedBounds.contains(firstDown.position)) return@awaitEachGesture
+            if (shouldExcludeStart(firstDown.position)) {
+                lastTapTime = 0L
+                return@awaitEachGesture
+            }
             val startY = firstDown.position.y
             val startX = firstDown.position.x
             val startsAtTop = startY < topBoundary

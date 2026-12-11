@@ -64,6 +64,16 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".core.system.VolumeMuteConditionService"
+            android:label="Nour Launcher mute"
+            android:exported="true"
+            android:permission="android.permission.BIND_CONDITION_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.ConditionProviderService" />
+            </intent-filter>
+        </service>
+
         <!-- Accessibility Service for 3-Finger Screenshot, Lock Screen, Notifications -->
         <service
             android:name=".core.system.LauncherAccessibilityService"

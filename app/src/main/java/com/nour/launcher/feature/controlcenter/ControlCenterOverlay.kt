@@ -144,7 +144,7 @@ fun ControlCenterOverlay(
                         NourRotaryKnob(
                             value = hwState.volumeFraction,
                             onValueChange = {
-                                bridge.setMusicVolume(it)
+                                bridge.setLinkedVolume(it)
                                 onRefreshHwState()
                             },
                             onPress = {

@@ -4,11 +4,14 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -29,6 +32,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.lifecycleScope
@@ -41,6 +46,7 @@ import com.nour.launcher.core.model.GestureAction
 import com.nour.launcher.core.model.LauncherSettingsState
 import com.nour.launcher.core.model.MonthlyDataUsage
 import com.nour.launcher.core.model.NetworkSpeedSample
+import com.nour.launcher.core.data.RAM_WIDGET_KEY
 import com.nour.launcher.core.model.RecentAppCard
 import com.nour.launcher.core.system.HardwareControlState
 import com.nour.launcher.core.system.LauncherAccessibilityService
@@ -84,6 +90,11 @@ class LauncherActivity : ComponentActivity() {
     private var launcherResumed by mutableStateOf(false)
     private var soundBarsPermissionBlocked = false
     private var hwState by mutableStateOf(HardwareControlState())
+    private val soundModeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            hwState = app.hardwareBridge.readState()
+        }
+    }
     private var monthlyUsage by mutableStateOf(MonthlyDataUsage())
     private var recentApps by mutableStateOf<List<RecentAppCard>>(emptyList())
     private var volumeDismissJob: Job? = null
@@ -228,6 +239,7 @@ class LauncherActivity : ComponentActivity() {
             app.appRepository.loadInstalledApps()
             seedInitialHomeItemsIfEmpty()
             seedFavorites()
+            seedRamWidget()
             if (intent.action == LauncherAccessibilityService.ACTION_OPEN_MULTI_CENTER && !multiCenterVisible) {
                 openMultiCenter()
             }
@@ -244,7 +256,8 @@ class LauncherActivity : ComponentActivity() {
             val dockItems by app.database.workspaceDao().observeByContainer(WorkspaceContainer.DOCK).collectAsState(initial = emptyList())
             val preHomeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.PRE_HOME_00).collectAsState(initial = emptyList())
             val homeWidgets by app.database.workspaceDao().observeByContainer(WorkspaceContainer.HOME_WIDGET).collectAsState(initial = emptyList())
-            val speed by app.speedMonitor.observeSpeed(1000L).collectAsState(initial = NetworkSpeedSample())
+            val speed by remember { app.speedMonitor.observeSpeed(1000L) }
+                .collectAsStateWithLifecycle(initialValue = NetworkSpeedSample())
             val mediaState by LauncherNotificationListener.mediaState.collectAsState()
             val screenRecording by ScreenRecordingService.isRecording.collectAsState()
 
@@ -260,12 +273,6 @@ class LauncherActivity : ComponentActivity() {
                 seedColorArgb = settings.seedColorArgb,
                 darkMode = settings.darkMode
             ) {
-                val photo = com.nour.launcher.feature.settings.wallpaperImage(settings)
-                com.nour.launcher.feature.settings.SyncHomeWallpaper(photo, settings)
-                androidx.compose.foundation.layout.Box {
-                if (!showSettings && !showPermissionsWizard && photo != null) {
-                    com.nour.launcher.feature.settings.WallpaperPhoto(photo, settings)
-                }
                 when {
                     showPermissionsWizard -> {
                         PermissionsWizardScreen(
@@ -281,18 +288,17 @@ class LauncherActivity : ComponentActivity() {
                     showSettings -> {
                         SettingsScreen(
                             startOnVolume = openVolumeTab,
+                            ramWidgets = remember(homeWidgets, preHomeWidgets) {
+                                (homeWidgets + preHomeWidgets).filter { it.componentKey == RAM_WIDGET_KEY }
+                            },
+                            speed = speed,
                             settings = settings,
                             soundBarsAllowed = soundBarsAllowed,
                             onRequestSoundBars = ::requestSoundBarsAccess,
-                            wallpaperPreview = {
-                                com.nour.launcher.feature.settings.WallpaperPreview(photo, settings) { x, y, zoom ->
-                                    lifecycleScope.launch { app.preferences.updateSettings { it.copy(wallpaperX=x, wallpaperY=y, wallpaperZoom=zoom) } }
-                                }
-                            },
                             volumePreview = {
                                 com.nour.launcher.feature.home.HomeVolumeControl(
                                     settings.volumeControl, hwState, soundBarsAllowed, launcherResumed,
-                                    ::requestSoundBarsAccess, ::changeMediaVolume, ::toggleMediaMute, {}
+                                    ::requestSoundBarsAccess, ::changeLinkedVolume, ::toggleAllMute, {}
                                 )
                             },
                             previewApp = apps.firstOrNull { it.packageName == "com.android.settings" } ?: apps.firstOrNull(),
@@ -313,7 +319,6 @@ class LauncherActivity : ComponentActivity() {
 
                     else -> {
                         LauncherRootScreen(
-                            wallpaper = photo,
                             settings = settings,
                             apps = apps,
                             homeItems = homeItems,
@@ -346,8 +351,8 @@ class LauncherActivity : ComponentActivity() {
                             soundBarsAllowed = soundBarsAllowed,
                             soundBarsActive = launcherResumed,
                             onRequestSoundBars = ::requestSoundBarsAccess,
-                            onHomeVolumeChange = ::changeMediaVolume,
-                            onHomeToggleMute = ::toggleMediaMute,
+                            onHomeVolumeChange = ::changeLinkedVolume,
+                            onHomeToggleMute = ::toggleAllMute,
                             multiCenterVisible = multiCenterVisible,
                             homePressTick = homePressTick,
                             widgetController = app.widgetController,
@@ -482,7 +487,7 @@ class LauncherActivity : ComponentActivity() {
                             },
                             onDismissAppDrawer = { drawerVisible = false },
                             onVolumeHudChange = { fraction ->
-                                changeMediaVolume(fraction)
+                                changeLinkedVolume(fraction)
                                 wakeVolumeHud()
                             },
                             onVolumeHudDragChange = { dragging ->
@@ -490,7 +495,7 @@ class LauncherActivity : ComponentActivity() {
                                 if (!dragging) wakeVolumeHud() else volumeDismissJob?.cancel()
                             },
                             onToggleMute = {
-                                toggleMediaMute()
+                                toggleAllMute()
                                 wakeVolumeHud()
                             },
                             onToggleVibrate = {
@@ -524,7 +529,6 @@ class LauncherActivity : ComponentActivity() {
                             onCleanRam = { cleanRamNow() },
                             ramRefreshTick = ramRefreshTick
                         )
-                    }
                     }
                 }
             }
@@ -581,6 +585,10 @@ class LauncherActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.widgetController.startListening()
+        app.hardwareBridge.onLinkedVolumeChanged = { hwState = app.hardwareBridge.readState() }
+        androidx.core.content.ContextCompat.registerReceiver(this, soundModeReceiver,
+            IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onResume() {
@@ -598,13 +606,13 @@ class LauncherActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun changeMediaVolume(fraction: Float) {
-        app.hardwareBridge.setMusicVolume(fraction)
+    private fun changeLinkedVolume(fraction: Float) {
+        app.hardwareBridge.setLinkedVolume(fraction)
         hwState = app.hardwareBridge.readState()
     }
 
-    private fun toggleMediaMute() {
-        app.hardwareBridge.toggleMute()
+    private fun toggleAllMute() {
+        app.hardwareBridge.togglePopupMute()
         hwState = app.hardwareBridge.readState()
     }
 
@@ -640,6 +648,8 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onStop() {
         app.widgetController.stopListening()
+        app.hardwareBridge.onLinkedVolumeChanged = null
+        unregisterReceiver(soundModeReceiver)
         super.onStop()
     }
 
@@ -648,23 +658,19 @@ class LauncherActivity : ComponentActivity() {
      * for 2.0 seconds (suppressing stock Android volume slider inside the launcher).
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    app.hardwareBridge.stepMusicVolume(AudioManager.ADJUST_RAISE)
-                    hwState = app.hardwareBridge.readState()
-                    wakeVolumeHud()
-                    return true
-                }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    app.hardwareBridge.stepMusicVolume(AudioManager.ADJUST_LOWER)
-                    hwState = app.hardwareBridge.readState()
-                    wakeVolumeHud()
-                    return true
-                }
+        if (app.hardwareBridge.handleVolumeKey(event)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                hwState = app.hardwareBridge.readState()
+                wakeVolumeHud()
             }
+            return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (::app.isInitialized) app.hardwareBridge.launcherHasFocus = hasFocus
     }
 
     private fun wakeVolumeHud() {
@@ -848,7 +854,11 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
-    private fun requestBindWidget(info: AppWidgetProviderInfo, homePage: Int?, position: NewWidgetPosition?) {
+    private fun requestBindWidget(info: AppWidgetProviderInfo?, homePage: Int?, position: NewWidgetPosition?) {
+        if (info == null) {
+            saveBoundWidget(null, homePage, position)
+            return
+        }
         if (pendingWidgetId != -1) return
         val widgetId = app.widgetController.appWidgetHost.allocateAppWidgetId()
         try {
@@ -873,7 +883,21 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
-    private fun saveBoundWidget(widgetId: Int, homePage: Int?, position: NewWidgetPosition?) {
+    private suspend fun seedRamWidget() {
+        val state = getSharedPreferences("ram_widget_setup", MODE_PRIVATE)
+        if (state.getBoolean("added", false)) return
+        app.database.withTransaction {
+            val dao = app.database.workspaceDao()
+            if (dao.listByContainer(WorkspaceContainer.PRE_HOME_00).none { it.componentKey == RAM_WIDGET_KEY }) {
+                val order = (dao.lastPosition(WorkspaceContainer.PRE_HOME_00) ?: 0) + 1
+                dao.upsert(WorkspaceItemEntity(type = "WIDGET", container = WorkspaceContainer.PRE_HOME_00,
+                    pageIndex = order, cellX = 0, cellY = order, componentKey = RAM_WIDGET_KEY, heightDp = 166))
+            }
+        }
+        state.edit().putBoolean("added", true).apply()
+    }
+
+    private fun saveBoundWidget(widgetId: Int?, homePage: Int?, position: NewWidgetPosition?) {
         lifecycleScope.launch {
             val dao = app.database.workspaceDao()
             val order = if (homePage == null) dao.countInContainer(WorkspaceContainer.PRE_HOME_00) + 1 else 0
@@ -886,6 +910,7 @@ class LauncherActivity : ComponentActivity() {
                     cellY = position?.point?.y ?: order,
                     spanX = position?.widthPercent ?: 1,
                     appWidgetId = widgetId,
+                    componentKey = if (widgetId == null) RAM_WIDGET_KEY else null,
                     heightDp = 180
                 )
             )

@@ -16,7 +16,14 @@ Modern power-user Android 14+ Home Launcher built with **Kotlin + Jetpack Compos
 - **Multi Center:** Stacked 3D `-15°` standing app cards, swipe up to close individual apps, device-wide **Close All**, and pull down anywhere to return to Desktop.
 - **Top Status-Bar Floated Speed Pill:** Live download speed overlay over all apps with knob-controlled X/Y placement and direct drag unlock (zero notification clutter).
 
+## Nour RAM Widget
+
+Add the widget from the Home widget picker or find its initial copy on the 00 Page. The battery dial shows charge level, the arrows show current network speeds, and **RAM used** shows the share of total RAM that Android reports as in use.
+
+Open **Settings → RAM Widget** and choose the copy you want to edit. The live preview shows the colors, transparency, and used, available, and total memory. Changes save immediately. For a widget on Home 1, switch on **Beside the date** to place it in the date row. Switch it off to return it to the workspace. Tapping the widget also opens its appearance controls.
+
 ## Build
+
 ```bash
 gradle assembleDebug
 ```

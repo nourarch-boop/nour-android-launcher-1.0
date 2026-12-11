@@ -39,6 +39,7 @@ data class WorkspaceItemEntity(
 )
 
 const val DOCK_GROUP_ITEM = "DOCK_GROUP"
+internal const val RAM_WIDGET_KEY = "builtin:nour-ram-widget"
 
 @Entity(tableName = "app_category_overrides")
 data class AppCategoryOverrideEntity(

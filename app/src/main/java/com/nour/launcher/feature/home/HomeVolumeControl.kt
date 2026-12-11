@@ -103,7 +103,7 @@ internal fun HomeVolumeControl(
             ) {
                 Text("SOUND VOLUME", color = Color.White, fontSize = 9.sp, letterSpacing = .8.sp, style = ink)
                 Text(
-                    if (hardware.isMuted) "Unmute" else "Mute",
+                    if (hardware.popupMuteActive) "Unmute all" else "Mute all",
                     color = Color.White, fontSize = 10.sp, style = ink,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = .23f))
@@ -122,7 +122,7 @@ internal fun HomeVolumeControl(
                     onValueChange = onVolumeChange,
                     modifier = Modifier.onGloballyPositioned { onKnobBounds(it.boundsInWindow()) }
                         .semantics {
-                            contentDescription = "Media volume"
+                            contentDescription = "Overall volume"
                             stateDescription = if (hardware.isMuted) "Muted" else "$percent percent"
                             progressBarRangeInfo = ProgressBarRangeInfo(volume, 0f..1f)
                             setProgress {

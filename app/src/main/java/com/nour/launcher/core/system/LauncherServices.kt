@@ -12,6 +12,8 @@ import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityEvent
+import android.view.KeyEvent
+import com.nour.launcher.NourLauncherApp
 import com.nour.launcher.LauncherActivity
 import com.nour.launcher.core.hub.NourHub
 import com.nour.launcher.core.model.MediaPlaybackState
@@ -27,6 +29,15 @@ import kotlinx.coroutines.flow.asStateFlow
  * Never reads or collects screen content.
  */
 class LauncherAccessibilityService : AccessibilityService() {
+    private val volumeOverlay by lazy { VolumeKnobOverlay(application as NourLauncherApp) }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        val bridge = (application as NourLauncherApp).hardwareBridge
+        if (bridge.launcherHasFocus) return false
+        return bridge.handleVolumeKey(event, volumeOverlay::show)
+    }
+
     private var ignoreOverviewUntil = 0L
 
     override fun onServiceConnected() {
@@ -42,6 +53,10 @@ class LauncherAccessibilityService : AccessibilityService() {
             !(windowClass.endsWith(".RecentsActivity") || windowClass.endsWith(".OverviewActivity"))
         ) return
 
+        // Gesture navigation also shows Overview during an ordinary swipe to Home.
+        // Only replace Overview when Android is using its three-button navigation bar.
+        if (android.provider.Settings.Secure.getInt(contentResolver, "navigation_mode", -1) != 0) return
+
         val now = SystemClock.elapsedRealtime()
         if (now < ignoreOverviewUntil || getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return
 
@@ -53,9 +68,10 @@ class LauncherAccessibilityService : AccessibilityService() {
         )
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() = volumeOverlay.dismiss()
 
     override fun onDestroy() {
+        volumeOverlay.dismiss()
         if (instance === this) instance = null
         super.onDestroy()
     }

@@ -1,9 +1,11 @@
 package com.nour.launcher.core.system
 
 import android.Manifest
+import android.app.AutomaticZenRule
 import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,8 +17,13 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
+import android.widget.Toast
 import androidx.core.content.ContextCompat
+import kotlin.math.roundToInt
 
 data class HardwareControlState(
     val wifiEnabled: Boolean = false,
@@ -31,6 +38,7 @@ data class HardwareControlState(
     val brightnessFraction: Float = 0.7f,
     val volumeFraction: Float = 0.65f,
     val isMuted: Boolean = false,
+    val popupMuteActive: Boolean = false,
     val isVibrate: Boolean = false,
     val isSilent: Boolean = false,
     val locationEnabled: Boolean = false
@@ -42,6 +50,13 @@ class HardwareControlBridge(private val context: Context) {
     private val cameraManager = context.getSystemService(CameraManager::class.java)
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
     private var flashlightState = false
+    var launcherHasFocus = false
+    var onLinkedVolumeChanged: (() -> Unit)? = null
+    private val volumeHandler = Handler(Looper.getMainLooper())
+    private var pendingVolume: Int? = null
+    private var pendingShowUi = false
+    private val linkedStreams = intArrayOf(AudioManager.STREAM_RING, AudioManager.STREAM_NOTIFICATION,
+        AudioManager.STREAM_ALARM, AudioManager.STREAM_SYSTEM)
 
     fun readState(): HardwareControlState {
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -55,9 +70,6 @@ class HardwareControlBridge(private val context: Context) {
         val btOn = btAdapter?.isEnabled == true
         val btLabel = if (!btOn) "Off" else readConnectedBtName(btAdapter) ?: "On"
 
-        val dndOn = (notificationManager?.currentInterruptionFilter
-            ?: NotificationManager.INTERRUPTION_FILTER_ALL) != NotificationManager.INTERRUPTION_FILTER_ALL
-
         val autoRotate = runCatching {
             Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         }.getOrDefault(false)
@@ -66,11 +78,7 @@ class HardwareControlBridge(private val context: Context) {
             Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 180) / 255f
         }.getOrDefault(0.7f).coerceIn(0f, 1f)
 
-        val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
-        val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 10
-        val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
-
-        return HardwareControlState(
+        return readVolumeState().copy(
             wifiEnabled = wifiOn,
             wifiLabel = when {
                 !wifiOn -> "Off"
@@ -82,14 +90,25 @@ class HardwareControlBridge(private val context: Context) {
             mobileDataEnabled = hasCell,
             mobileLabel = if (hasCell) "5G / LTE" else "Off",
             flashlightOn = flashlightState,
-            dndOn = dndOn,
             autoRotateOn = autoRotate,
             brightnessFraction = brightness,
+            locationEnabled = context.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
+        )
+    }
+
+    fun readVolumeState(): HardwareControlState {
+        val filter = notificationManager?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
+        val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+        val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 10
+        val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        return HardwareControlState(
+            dndOn = filter != NotificationManager.INTERRUPTION_FILTER_ALL,
             volumeFraction = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f),
             isMuted = curVol == 0 || audioManager?.isStreamMute(AudioManager.STREAM_MUSIC) == true,
+            popupMuteActive = filter == NotificationManager.INTERRUPTION_FILTER_NONE &&
+                runCatching { notificationManager?.let { popupMuteRule(it)?.value?.isEnabled } }.getOrNull() == true,
             isVibrate = ringerMode == AudioManager.RINGER_MODE_VIBRATE,
-            isSilent = ringerMode == AudioManager.RINGER_MODE_SILENT,
-            locationEnabled = context.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
+            isSilent = ringerMode == AudioManager.RINGER_MODE_SILENT
         )
     }
 
@@ -142,18 +161,123 @@ class HardwareControlBridge(private val context: Context) {
         Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
     }
 
-    fun setMusicVolume(fraction: Float) {
+    fun setLinkedVolume(fraction: Float) {
         val am = audioManager ?: return
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        am.setStreamVolume(AudioManager.STREAM_MUSIC, (fraction.coerceIn(0f, 1f) * max).toInt(), 0)
+        changeLinkedVolume((fraction.coerceIn(0f, 1f) * max).roundToInt(), false)
     }
 
-    fun stepMusicVolume(direction: Int) {
-        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+    fun handleVolumeKey(event: KeyEvent, showExternalOverlay: (() -> Boolean)? = null): Boolean {
+        val delta = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> return false
+        }
+        val am = audioManager ?: return false
+        if (am.mode != AudioManager.MODE_NORMAL || am.isVolumeFixed) return false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val current = pendingVolume ?: am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            // Home draws its own HUD. Outside Home, fall back to Android's panel if the overlay cannot open.
+            val useSystemPanel = showExternalOverlay?.invoke() == false
+            changeLinkedVolume((current + delta).coerceIn(0, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)),
+                useSystemPanel, promptForAccess = showExternalOverlay == null)
+        }
+        return true
     }
 
-    fun toggleMute() {
-        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+    private fun changeLinkedVolume(index: Int, showSystemUi: Boolean, promptForAccess: Boolean = true) {
+        val manager = notificationManager ?: return
+        if (index == 0) {
+            pendingVolume = null
+            if (manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_NONE) {
+                setPopupMuted(true, promptForAccess = promptForAccess)
+            }
+            return
+        }
+        if (pendingVolume != null) {
+            pendingVolume = index
+            pendingShowUi = showSystemUi
+            return
+        }
+        if (manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE) {
+            if (!setPopupMuted(false, promptForAccess = false)) return
+            pendingVolume = index
+            pendingShowUi = showSystemUi
+            finishUnmuting(12)
+        } else applyLinkedVolume(index, showSystemUi)
+    }
+
+    // Android releases the rule's stream mutes asynchronously.
+    private fun finishUnmuting(attemptsLeft: Int) {
+        val index = pendingVolume ?: return
+        if (notificationManager?.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE) {
+            if (attemptsLeft > 0) volumeHandler.postDelayed({ finishUnmuting(attemptsLeft - 1) }, 50L)
+            else pendingVolume = null
+            return
+        }
+        pendingVolume = null
+        applyLinkedVolume(index, pendingShowUi)
+        onLinkedVolumeChanged?.invoke()
+    }
+
+    private fun applyLinkedVolume(index: Int, showSystemUi: Boolean) {
+        val am = audioManager ?: return
+        if (am.isVolumeFixed) return
+        val music = AudioManager.STREAM_MUSIC
+        try {
+            if (am.getStreamVolume(music) != index || showSystemUi) {
+                am.setStreamVolume(music, index, if (showSystemUi) AudioManager.FLAG_SHOW_UI else 0)
+            }
+            val fraction = am.getStreamVolume(music).toFloat() / am.getStreamMaxVolume(music).coerceAtLeast(1)
+            if (fraction <= 0f) return
+            for (stream in linkedStreams) {
+                val max = am.getStreamMaxVolume(stream)
+                if (max < 1) continue
+                val level = (fraction * max).roundToInt().coerceIn(maxOf(1, am.getStreamMinVolume(stream)), max)
+                if (am.getStreamVolume(stream) != level) am.setStreamVolume(stream, level, 0)
+            }
+        } catch (error: SecurityException) {
+            android.util.Log.w("NourVolume", "Android restricted the volume change", error)
+            Toast.makeText(context, "Android restricted the volume change. Check Do Not Disturb access.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun popupMuteRule(manager: NotificationManager) = manager.automaticZenRules.entries
+        .firstOrNull { it.value.conditionId == VolumeMuteConditionService.id(context) }
+
+    fun togglePopupMute() {
+        pendingVolume = null
+        setPopupMuted(!readVolumeState().popupMuteActive, promptForAccess = true)
+    }
+
+    private fun setPopupMuted(muted: Boolean, promptForAccess: Boolean): Boolean {
+        val manager = notificationManager ?: return false
+        if (!manager.isNotificationPolicyAccessGranted) {
+            Toast.makeText(context, "Allow Do Not Disturb access for Nour Launcher, then tap Mute all.", Toast.LENGTH_LONG).show()
+            if (promptForAccess) openSystemSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            return false
+        }
+        try {
+            val existing = popupMuteRule(manager)
+            if (existing != null) {
+                val wasActive = existing.value.isEnabled &&
+                    manager.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE
+                if (muted && wasActive) return true
+                check(manager.removeAutomaticZenRule(existing.key))
+            }
+            if (!muted) return existing != null
+            val conditionId = VolumeMuteConditionService.id(context)
+            val owner = ComponentName(context, VolumeMuteConditionService::class.java)
+            val rule = AutomaticZenRule("Nour Launcher mute", owner, null, conditionId,
+                null, NotificationManager.INTERRUPTION_FILTER_NONE, true)
+            val ruleId = checkNotNull(manager.addAutomaticZenRule(rule))
+            manager.setAutomaticZenRuleState(ruleId, VolumeMuteConditionService.activeCondition(conditionId))
+            return true
+        } catch (error: RuntimeException) {
+            android.util.Log.w("NourVolume", "Could not change the volume popup's mute rule", error)
+            Toast.makeText(context, "Android couldn't change Mute all. Check Do Not Disturb access.", Toast.LENGTH_LONG).show()
+            return false
+        }
     }
 
     fun toggleVibrate() {

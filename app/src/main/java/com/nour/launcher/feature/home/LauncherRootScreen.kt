@@ -130,7 +130,6 @@ import kotlin.math.absoluteValue
  */
 @Composable
 internal fun LauncherRootScreen(
-    wallpaper: androidx.compose.ui.graphics.ImageBitmap?,
     settings: LauncherSettingsState,
     apps: List<AppInfo>,
     homeItems: List<WorkspaceItemEntity>,
@@ -180,7 +179,7 @@ internal fun LauncherRootScreen(
     onAddHomePage: () -> Unit,
     onRemoveLastHomePage: () -> Unit,
     onGestureAction: (GestureAction, suspend (Int) -> Unit) -> Unit,
-    onRequestAddWidget: (AppWidgetProviderInfo, homePage: Int?, NewWidgetPosition?) -> Unit,
+    onRequestAddWidget: (AppWidgetProviderInfo?, homePage: Int?, NewWidgetPosition?) -> Unit,
     onRemoveWidget: (WorkspaceItemEntity) -> Unit,
     onMoveWidget: (WorkspaceItemEntity, Int, IntOffset, List<HomeIconMove>) -> Unit,
     onResizeWidget: (WorkspaceItemEntity, widthPercent: Int, heightDp: Int) -> Unit,
@@ -230,7 +229,12 @@ internal fun LauncherRootScreen(
     )
     val searchIndex = remember(apps) { LauncherAppSearchIndex(apps) }
     val homeItemsByPage by rememberUpdatedState(remember(homeItems) { homeItems.groupBy { it.pageIndex } })
-    val homeWidgetsByPage by rememberUpdatedState(remember(homeWidgets) { homeWidgets.sortedBy { it.id }.groupBy { it.pageIndex } })
+    val dateRowWidget = homeWidgets.find {
+        it.id == settings.dateRowWidgetId && it.pageIndex == 0 && it.componentKey == com.nour.launcher.core.data.RAM_WIDGET_KEY
+    }
+    val homeWidgetsByPage by rememberUpdatedState(remember(homeWidgets, dateRowWidget) {
+        homeWidgets.filter { it.id != dateRowWidget?.id }.sortedBy { it.id }.groupBy { it.pageIndex }
+    })
     var widgetPickerPage by remember { mutableStateOf<Int?>(null) }
     var pendingDropApp by remember { mutableStateOf<AppInfo?>(null) }
     var dockPicker by remember { mutableStateOf(false) }
@@ -251,6 +255,7 @@ internal fun LauncherRootScreen(
     val homeCanvasBounds = remember { mutableStateMapOf<Int, Rect>() }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var volumeKnobBounds by remember { mutableStateOf(Rect.Zero) }
+    var volumePopupBounds by remember { mutableStateOf(Rect.Zero) }
     var rootWidthPx by remember { mutableStateOf(1080f) }
 
     // Frameless transparent 3-word popup state (Remove · Uninstall · Relocate)
@@ -330,13 +335,14 @@ internal fun LauncherRootScreen(
         }
     }
 
-    fun findNewWidgetPosition(page: Int, provider: AppWidgetProviderInfo): NewWidgetPosition? {
+    fun findNewWidgetPosition(page: Int, provider: AppWidgetProviderInfo?): NewWidgetPosition? {
         val workspace = homeWorkspaceBounds[page]?.takeUnless { it.isEmpty } ?: return null
         val canvas = homeCanvasBounds[page]?.takeUnless { it.isEmpty } ?: return null
         val obstacles = placedWidgetBounds(page).values + listOfNotNull(favoritesBoundsOnPage(page)) +
             iconBoundsForPage(page, canvas)
         val height = with(density) { minOf(180, maxWidgetHeight).dp.roundToPx().toFloat() }
-        val minWidth = ceil(provider.minWidth / workspace.width * 100f).toInt().coerceIn(40, 100)
+        val minimumPx = provider?.minWidth ?: with(density) { 180.dp.roundToPx() }
+        val minWidth = ceil(minimumPx / workspace.width * 100f).toInt().coerceIn(40, 100)
         val widths = ((100 downTo minWidth step 10).toList() + minWidth).distinct()
         val xs = (listOf(workspace.left) + obstacles.map { ceil(it.right) + 1f }).distinct().sorted()
         val ys = (listOf(canvas.top) + obstacles.map { ceil(it.bottom) + 1f })
@@ -546,9 +552,12 @@ internal fun LauncherRootScreen(
             .onSizeChanged { rootWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .launcherGestures(
                 topPullBoundaryPx = topPullBoundary,
-                excludedStartBounds = if (showHomeVolume && !launcherGesturesBlocked && !multiCenterVisible) {
-                    volumeKnobBounds.translate(-rootOrigin)
-                } else Rect.Zero,
+                excludeStart = { position ->
+                    val pointInWindow = position + rootOrigin
+                    volumePopupBounds.contains(pointInWindow) ||
+                        (showHomeVolume && !launcherGesturesBlocked && !multiCenterVisible &&
+                            volumeKnobBounds.contains(pointInWindow))
+                },
                 fastSearchPullEnabled = !launcherGesturesBlocked && !multiCenterVisible &&
                     pagerState.currentPage in 1..homePageCount &&
                     settings.gestureBindings[GestureTrigger.SWIPE_DOWN] == GestureAction.OPEN_SEARCH,
@@ -731,6 +740,7 @@ internal fun LauncherRootScreen(
                         else -> {
                             val homeIdx = page - 1
                             HomeGridPage(
+                                dateRowWidget = dateRowWidget,
                                 pageIndex = homeIdx,
                                 favoritesShortcut = { shortcutModifier ->
                                     FavoritesShortcut(
@@ -916,7 +926,6 @@ internal fun LauncherRootScreen(
 
         // Center Dock App Drawer (Instant-Focus Search + Most Recent + All Apps)
         AppDrawerOverlay(
-            wallpaperContent = wallpaper?.let { photo -> { com.nour.launcher.feature.settings.WallpaperPhoto(photo, settings) } },
             visible = drawerVisible,
             dockPicker = dockPicker,
             searchIndex = searchIndex,
@@ -1029,6 +1038,7 @@ internal fun LauncherRootScreen(
             hwState = hwState,
             onVolumeChange = onVolumeHudChange,
             onDragStateChange = onVolumeHudDragChange,
+            onBoundsChanged = { volumePopupBounds = it },
             onToggleMute = onToggleMute,
             onToggleVibrate = onToggleVibrate,
             modifier = Modifier
@@ -1039,7 +1049,6 @@ internal fun LauncherRootScreen(
 
         // Multi Center (-15° Standing Overlapping Cards)
         MultiCenterOverlay(
-            wallpaperContent = wallpaper?.let { photo -> { com.nour.launcher.feature.settings.WallpaperPhoto(photo, settings) } },
             visible = multiCenterVisible,
             recentApps = recentApps,
             tiltDeg = settings.multiCenterTiltDeg,

@@ -25,6 +25,7 @@ import com.nour.launcher.core.model.LauncherSettingsState
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -96,42 +97,20 @@ internal fun WallpaperPhoto(photo: ImageBitmap, s: LauncherSettingsState) {
 
 private val wallpaperWrite = Mutex()
 
-@Composable
-internal fun SyncHomeWallpaper(photo: ImageBitmap?, s: LauncherSettingsState) {
-    val ctx = LocalContext.current
-    val record = remember { ctx.getSharedPreferences("system_wallpaper_sync", 0) }
+private suspend fun applyHomeWallpaper(ctx: android.content.Context, photo: ImageBitmap, s: LauncherSettingsState) {
     val window = ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
     val width = window.width()
     val height = window.height()
-    val signature = listOf(s.wallpaperUri, s.wallpaperBlur, s.wallpaperZoom, s.wallpaperX,
-        s.wallpaperY, s.wallpaperStretch, width, height).joinToString("|")
-    LaunchedEffect(signature, photo) {
-        if (s.wallpaperUri.isEmpty()) {
-            wallpaperWrite.withLock { record.edit().remove("applied").apply() }
-            return@LaunchedEffect
-        }
-        if (photo == null) return@LaunchedEffect
-        kotlinx.coroutines.delay(450)
-        try {
-            withContext(Dispatchers.IO) {
-                wallpaperWrite.withLock {
-                    if (record.getString("applied", null) == signature) return@withLock
-                    val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    try {
-                        android.graphics.Canvas(output).drawBitmap(photo.asAndroidBitmap(), null,
-                            wallpaperBounds(photo, width, height, s),
-                            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-                        val id = WallpaperManager.getInstance(ctx).setBitmap(output, null, false, WallpaperManager.FLAG_SYSTEM)
-                        if (id <= 0) throw java.io.IOException("Android declined the wallpaper update")
-                        record.edit().putString("applied", signature).apply()
-                    } finally { output.recycle() }
-                }
-            }
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            android.util.Log.w("HomeWallpaper", "Could not apply Home wallpaper", error)
-            Toast.makeText(ctx, "Could not update Android Home wallpaper", Toast.LENGTH_SHORT).show()
+    withContext(Dispatchers.IO) {
+        wallpaperWrite.withLock {
+            val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                android.graphics.Canvas(output).drawBitmap(photo.asAndroidBitmap(), null,
+                    wallpaperBounds(photo, width, height, s),
+                    android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                val id = WallpaperManager.getInstance(ctx).setBitmap(output, null, false, WallpaperManager.FLAG_SYSTEM)
+                if (id <= 0) throw java.io.IOException("Android declined the wallpaper update")
+            } finally { output.recycle() }
         }
     }
 }
@@ -184,8 +163,10 @@ internal fun WallpaperPreview(photo: ImageBitmap?, s: LauncherSettingsState, foc
 }
 
 @Composable
-internal fun WallpaperOptions(s: LauncherSettingsState, update: ((LauncherSettingsState)->LauncherSettingsState)->Unit) {
+internal fun WallpaperOptions(s: LauncherSettingsState, photo: ImageBitmap?, update: ((LauncherSettingsState)->LauncherSettingsState)->Unit) {
     val ctx=LocalContext.current
+    val scope = rememberCoroutineScope()
+    var applying by remember { mutableStateOf(false) }
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri != null) runCatching {
             ctx.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -193,8 +174,25 @@ internal fun WallpaperOptions(s: LauncherSettingsState, update: ((LauncherSettin
         }.onFailure { Toast.makeText(ctx,"Could not open this photo",Toast.LENGTH_SHORT).show() }
     }
     SettingsCard("Wallpaper") {
+        Text("Home follows your Android wallpaper, including photos set in Nour Photos.", color = Color.White)
         TextButton(onClick={ pick.launch(arrayOf("image/*")) }) { Text("Choose photo") }
         if(s.wallpaperUri.isNotEmpty()) {
+            Button(enabled = photo != null && !applying, onClick = {
+                val selected = photo ?: return@Button
+                if (applying) return@Button
+                applying = true
+                scope.launch {
+                    try {
+                        applyHomeWallpaper(ctx, selected, s)
+                        Toast.makeText(ctx, "Home wallpaper set", Toast.LENGTH_SHORT).show()
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        android.util.Log.w("HomeWallpaper", "Could not apply Home wallpaper", error)
+                        Toast.makeText(ctx, "Could not set the Home wallpaper", Toast.LENGTH_SHORT).show()
+                    } finally { applying = false }
+                }
+            }) { Text(if (applying) "Setting wallpaper…" else "Set Home wallpaper") }
             Row {
                 TextButton(onClick={ update { it.copy(wallpaperStretch=false) } }) { Text(if(!s.wallpaperStretch) "✓ Crop" else "Crop") }
                 TextButton(onClick={ update { it.copy(wallpaperStretch=true) } }) { Text(if(s.wallpaperStretch) "✓ Stretch" else "Stretch") }
@@ -202,7 +200,7 @@ internal fun WallpaperOptions(s: LauncherSettingsState, update: ((LauncherSettin
             Text("Pinch to zoom. Drag the photo to frame your wallpaper.", color=Color.White)
             KnobControlRow("Zoom","%.1f×".format(1+2*s.wallpaperZoom),s.wallpaperZoom) { v -> update { it.copy(wallpaperZoom=v) } }
             KnobControlRow("Blur","${(100*s.wallpaperBlur).roundToInt()}%",s.wallpaperBlur) { v -> update { it.copy(wallpaperBlur=v) } }
-            TextButton(onClick={ update { it.copy(wallpaperUri="",wallpaperBlur=0f) } }) { Text("Use system wallpaper") }
+            TextButton(onClick={ update { it.copy(wallpaperUri="",wallpaperBlur=0f) } }) { Text("Clear photo selection") }
         }
     }
 }

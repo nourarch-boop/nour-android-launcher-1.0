@@ -59,7 +59,7 @@ class PermissionOrchestrator(private val context: Context) {
         PermissionChecklistItem(
             id = "accessibility",
             title = "Accessibility Gestures Service",
-            subtitle = "3-Finger Pull-Down Screenshot, Lock Screen & Notification Shade",
+            subtitle = "Linked volume buttons outside Home, screenshots, lock screen and notification shade",
             isGranted = isAccessibilityEnabled()
         ),
         PermissionChecklistItem(

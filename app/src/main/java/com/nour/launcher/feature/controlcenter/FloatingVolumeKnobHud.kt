@@ -18,8 +18,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -43,6 +47,7 @@ fun FloatingVolumeKnobHud(
     hwState: HardwareControlState,
     onVolumeChange: (Float) -> Unit,
     onDragStateChange: (Boolean) -> Unit,
+    onBoundsChanged: (Rect) -> Unit,
     onToggleMute: () -> Unit,
     onToggleVibrate: () -> Unit,
     modifier: Modifier = Modifier
@@ -55,9 +60,13 @@ fun FloatingVolumeKnobHud(
         exit = fadeOut() + scaleOut(targetScale = 0.92f),
         modifier = modifier
     ) {
+        DisposableEffect(Unit) {
+            onDispose { onBoundsChanged(Rect.Zero) }
+        }
         Column(
             modifier = Modifier
                 .width(236.dp)
+                .onGloballyPositioned { onBoundsChanged(it.boundsInWindow()) }
                 .clip(RoundedCornerShape(28.dp))
                 .background(plate.smokedSurfaceHigh)
                 .border(1.dp, plate.cardBorder, RoundedCornerShape(28.dp))
@@ -70,7 +79,7 @@ fun FloatingVolumeKnobHud(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Media Volume", color = plate.onSmokedMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("Overall volume", color = plate.onSmokedMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Text(
                     text = if (hwState.isMuted) "Muted" else "${(hwState.volumeFraction * 100).roundToInt()}%",
                     color = Color.White,
@@ -93,8 +102,8 @@ fun FloatingVolumeKnobHud(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HudTogglePill(
-                    label = "Mute",
-                    active = hwState.isMuted,
+                    label = if (hwState.popupMuteActive) "Unmute all" else "Mute all",
+                    active = hwState.popupMuteActive,
                     onClick = onToggleMute,
                     modifier = Modifier.weight(1f)
                 )
